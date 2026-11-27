@@ -10,9 +10,9 @@
   },
   "source": {
     "path": "docs/HttpServer.md",
-    "sha256": "ddfc322fcf0a0fb52c605fa6ddc1af3285c585fab8b106c8c9ced748595aa5e1",
-    "bytes": 10445,
-    "line_count": 100,
+    "sha256": "3d4e9d8e53b68b987a28e3a65501889de2adb804e6f759724293995a241c8ec8",
+    "bytes": 10502,
+    "line_count": 98,
     "encoding": "utf-8",
     "language": "ko"
   },
@@ -412,99 +412,102 @@
     },
     {
       "id": "b000053",
-      "kind": "table",
       "start_line": 79,
-      "end_line": 87,
-      "raw": "| 검사 | 결과 |\n| --- | --- |\n| iiNetwork Release 전체 회귀 | 32/32 통과 |\n| Qt·Provider 검색을 비활성화한 HTTP 빌드 | 실제 Nginx 1.30.6 통합을 포함하여 5/5 통과 |\n| 호환 빌드의 HTTP·LAN·호스팅·페어링·전송 등 선택 회귀 | 11/11 통과 |\n| 네이티브 패키지의 독립 Http 소비자 | 3/3 통과 |\n| 호환 패키지의 독립 Http 소비자 | Qt·Provider 검색을 비활성화하여 3/3 통과 |\n| 기존 기본 컴포넌트 소비자 | 별도 설치 패키지로 구성·빌드·실행 통과 |\n| 양쪽 모듈의 정상 종료·HTTP 수명 ASan/UBSan | 6/6 통과 |\n",
-      "columns": [
-        "검사",
-        "결과"
-      ],
-      "rows": [
-        [
-          "iiNetwork Release 전체 회귀",
-          "32/32 통과"
-        ],
-        [
-          "Qt·Provider 검색을 비활성화한 HTTP 빌드",
-          "실제 Nginx 1.30.6 통합을 포함하여 5/5 통과"
-        ],
-        [
-          "호환 빌드의 HTTP·LAN·호스팅·페어링·전송 등 선택 회귀",
-          "11/11 통과"
-        ],
-        [
-          "네이티브 패키지의 독립 Http 소비자",
-          "3/3 통과"
-        ],
-        [
-          "호환 패키지의 독립 Http 소비자",
-          "Qt·Provider 검색을 비활성화하여 3/3 통과"
-        ],
-        [
-          "기존 기본 컴포넌트 소비자",
-          "별도 설치 패키지로 구성·빌드·실행 통과"
-        ],
-        [
-          "양쪽 모듈의 정상 종료·HTTP 수명 ASan/UBSan",
-          "6/6 통과"
-        ]
+      "end_line": 85,
+      "raw": "- 검사: iiNetwork Release 전체 회귀; 결과: 32/32 통과\n- 검사: Qt·Provider 검색을 비활성화한 HTTP 빌드; 결과: 실제 Nginx 1.30.6 통합을 포함하여 5/5 통과\n- 검사: 호환 빌드의 HTTP·LAN·호스팅·페어링·전송 등 선택 회귀; 결과: 11/11 통과\n- 검사: 네이티브 패키지의 독립 Http 소비자; 결과: 3/3 통과\n- 검사: 호환 패키지의 독립 Http 소비자; 결과: Qt·Provider 검색을 비활성화하여 3/3 통과\n- 검사: 기존 기본 컴포넌트 소비자; 결과: 별도 설치 패키지로 구성·빌드·실행 통과\n- 검사: 양쪽 모듈의 정상 종료·HTTP 수명 ASan/UBSan; 결과: 6/6 통과\n",
+      "kind": "list",
+      "items": [
+        {
+          "marker": "-",
+          "text": "검사: iiNetwork Release 전체 회귀; 결과: 32/32 통과",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "검사: Qt·Provider 검색을 비활성화한 HTTP 빌드; 결과: 실제 Nginx 1.30.6 통합을 포함하여 5/5 통과",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "검사: 호환 빌드의 HTTP·LAN·호스팅·페어링·전송 등 선택 회귀; 결과: 11/11 통과",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "검사: 네이티브 패키지의 독립 Http 소비자; 결과: 3/3 통과",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "검사: 호환 패키지의 독립 Http 소비자; 결과: Qt·Provider 검색을 비활성화하여 3/3 통과",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "검사: 기존 기본 컴포넌트 소비자; 결과: 별도 설치 패키지로 구성·빌드·실행 통과",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "검사: 양쪽 모듈의 정상 종료·HTTP 수명 ASan/UBSan; 결과: 6/6 통과",
+          "checked": null
+        }
       ]
     },
     {
       "id": "b000054",
+      "kind": "blank",
+      "start_line": 86,
+      "end_line": 86,
+      "raw": "\n"
+    },
+    {
+      "id": "b000055",
+      "kind": "paragraph",
+      "start_line": 87,
+      "end_line": 87,
+      "raw": "두 설치 패키지의 참조 실행 파일에서도 실제 HTTP 요청·본문 제한·SIGTERM 정상 종료가 통과하였다. 설치된 네이티브 공개 헤더는 소스와 일치하며, HTTP 라이브러리·참조 호스트·독립 소비자의 실제 링크 목록에는 Qt·iiFileProvider가 없다. iiNetwork의 설치 헤더와 HTTP 서버 오브젝트도 같은 빌드 산출물임을 확인하였다.\n"
+    },
+    {
+      "id": "b000056",
       "kind": "blank",
       "start_line": 88,
       "end_line": 88,
       "raw": "\n"
     },
     {
-      "id": "b000055",
+      "id": "b000057",
       "kind": "paragraph",
       "start_line": 89,
       "end_line": 89,
-      "raw": "두 설치 패키지의 참조 실행 파일에서도 실제 HTTP 요청·본문 제한·SIGTERM 정상 종료가 통과하였다. 설치된 네이티브 공개 헤더는 소스와 일치하며, HTTP 라이브러리·참조 호스트·독립 소비자의 실제 링크 목록에는 Qt·iiFileProvider가 없다. iiNetwork의 설치 헤더와 HTTP 서버 오브젝트도 같은 빌드 산출물임을 확인하였다.\n"
+      "raw": "호환 선택 실행에는 `storage`, `provider_ftp`, `provider_ftps`, `fixture_cleanup`, `protocol_processes`를 포함하지 않았다. 초기 회귀 실행에는 외부 프로세스 제한 시간 초과가 있었고 CTest의 로그 쓰기 대기도 관측하였다. 실행 파일 기동 확인 뒤 기존 CTest 제한 시간으로 다시 수행한 최종 전체 iiNetwork 결과가 위 32/32이다. 내부 HTTP 요청·응답·종료 기한은 변경하지 않았다.\n"
     },
     {
-      "id": "b000056",
+      "id": "b000058",
       "kind": "blank",
       "start_line": 90,
       "end_line": 90,
       "raw": "\n"
     },
     {
-      "id": "b000057",
+      "id": "b000059",
       "kind": "paragraph",
       "start_line": 91,
       "end_line": 91,
-      "raw": "호환 선택 실행에는 `storage`, `provider_ftp`, `provider_ftps`, `fixture_cleanup`, `protocol_processes`를 포함하지 않았다. 초기 회귀 실행에는 외부 프로세스 제한 시간 초과가 있었고 CTest의 로그 쓰기 대기도 관측하였다. 실행 파일 기동 확인 뒤 기존 CTest 제한 시간으로 다시 수행한 최종 전체 iiNetwork 결과가 위 32/32이다. 내부 HTTP 요청·응답·종료 기한은 변경하지 않았다.\n"
+      "raw": "재현 로그와 범위는 Workspace의 `build/iiwebserver-http/result.json` 및 `build/iiwebserver-http/verify_packages.py`에 기록한다. 검증 설치본은 `iiNetwork/build/package`, `iiWebServer/build/native-http/build/package`, `iiWebServer/build/compatibility/build/package`이며 사용자 전역 설치는 교체하지 않았다.\n"
     },
     {
-      "id": "b000058",
+      "id": "b000060",
       "kind": "blank",
       "start_line": 92,
       "end_line": 92,
       "raw": "\n"
     },
     {
-      "id": "b000059",
-      "kind": "paragraph",
-      "start_line": 93,
-      "end_line": 93,
-      "raw": "재현 로그와 범위는 Workspace의 `build/iiwebserver-http/result.json` 및 `build/iiwebserver-http/verify_packages.py`에 기록한다. 검증 설치본은 `iiNetwork/build/package`, `iiWebServer/build/native-http/build/package`, `iiWebServer/build/compatibility/build/package`이며 사용자 전역 설치는 교체하지 않았다.\n"
-    },
-    {
-      "id": "b000060",
-      "kind": "blank",
-      "start_line": 94,
-      "end_line": 94,
-      "raw": "\n"
-    },
-    {
       "id": "b000061",
       "kind": "heading",
-      "start_line": 95,
-      "end_line": 95,
+      "start_line": 93,
+      "end_line": 93,
       "raw": "## 근거\n",
       "level": 2,
       "title": "근거"
@@ -512,15 +515,15 @@
     {
       "id": "b000062",
       "kind": "blank",
-      "start_line": 96,
-      "end_line": 96,
+      "start_line": 94,
+      "end_line": 94,
       "raw": "\n"
     },
     {
       "id": "b000063",
       "kind": "list",
-      "start_line": 97,
-      "end_line": 100,
+      "start_line": 95,
+      "end_line": 98,
       "raw": "- [Nginx reverse proxy와 요청 버퍼링](https://nginx.org/en/docs/http/ngx_http_proxy_module.html)\n- [Nginx 요청 속도 제한](https://nginx.org/en/docs/http/ngx_http_limit_req_module.html)\n- [Nginx HTTP/2 모듈](https://nginx.org/en/docs/http/ngx_http_v2_module.html)\n- [기존 WebSocket 릴레이의 프록시 경계](https://nginx.org/en/docs/http/websocket.html)\n",
       "items": [
         {
@@ -601,7 +604,7 @@
       "level": 2,
       "title": "근거",
       "anchor": "근거",
-      "start_line": 95
+      "start_line": 93
     }
   ],
   "indexes": {
@@ -681,69 +684,31 @@
         "label": "Nginx reverse proxy와 요청 버퍼링",
         "target": "https://nginx.org/en/docs/http/ngx_http_proxy_module.html",
         "kind": "external",
-        "line": 97
+        "line": 95
       },
       {
         "block_id": "b000063",
         "label": "Nginx 요청 속도 제한",
         "target": "https://nginx.org/en/docs/http/ngx_http_limit_req_module.html",
         "kind": "external",
-        "line": 98
+        "line": 96
       },
       {
         "block_id": "b000063",
         "label": "Nginx HTTP/2 모듈",
         "target": "https://nginx.org/en/docs/http/ngx_http_v2_module.html",
         "kind": "external",
-        "line": 99
+        "line": 97
       },
       {
         "block_id": "b000063",
         "label": "기존 WebSocket 릴레이의 프록시 경계",
         "target": "https://nginx.org/en/docs/http/websocket.html",
         "kind": "external",
-        "line": 100
+        "line": 98
       }
     ],
-    "tables": [
-      {
-        "block_id": "b000053",
-        "columns": [
-          "검사",
-          "결과"
-        ],
-        "rows": [
-          [
-            "iiNetwork Release 전체 회귀",
-            "32/32 통과"
-          ],
-          [
-            "Qt·Provider 검색을 비활성화한 HTTP 빌드",
-            "실제 Nginx 1.30.6 통합을 포함하여 5/5 통과"
-          ],
-          [
-            "호환 빌드의 HTTP·LAN·호스팅·페어링·전송 등 선택 회귀",
-            "11/11 통과"
-          ],
-          [
-            "네이티브 패키지의 독립 Http 소비자",
-            "3/3 통과"
-          ],
-          [
-            "호환 패키지의 독립 Http 소비자",
-            "Qt·Provider 검색을 비활성화하여 3/3 통과"
-          ],
-          [
-            "기존 기본 컴포넌트 소비자",
-            "별도 설치 패키지로 구성·빌드·실행 통과"
-          ],
-          [
-            "양쪽 모듈의 정상 종료·HTTP 수명 ASan/UBSan",
-            "6/6 통과"
-          ]
-        ]
-      }
-    ]
+    "tables": []
   },
   "provenance": {
     "generator": "workspace-docs",

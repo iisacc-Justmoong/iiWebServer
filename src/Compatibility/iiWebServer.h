@@ -17,3 +17,6 @@ namespace iiWebServer {
 #include "LanPeer.h"
 #include "Transfer.h"
 #include "StorageBridge.h"
+
+#include "HostPolicy.h"
+#include "VolumeProbe.h"

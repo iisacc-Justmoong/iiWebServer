@@ -10,9 +10,9 @@
   },
   "source": {
     "path": "README.md",
-    "sha256": "a005282f8ed7688d61fd97e4c1b9c23fa4bfae6a7383475bb1fa28eea8c0d2b1",
-    "bytes": 22120,
-    "line_count": 232,
+    "sha256": "a7588729fef079321c5bb91992e4d344dc17f5b4202a470ef4dd449156c741d2",
+    "bytes": 22945,
+    "line_count": 239,
     "encoding": "utf-8",
     "language": "ko"
   },
@@ -655,105 +655,106 @@
     },
     {
       "id": "b000085",
-      "kind": "table",
       "start_line": 128,
-      "end_line": 134,
-      "raw": "| Peer API |Role|\n| --- | --- |\n| `createPairingOffer()` |The connected host issues a one-time code. Events are distinguished by the returned request ID.|\n| `claimPairingOffer(code, expectedHost)` |The connected client submits the QR code and host ID.|\n| `confirmPairing(pairingId)` |The client confirms connection completion after actual host access verification.|\n| `cancelPairing(requestId)` |Cancel its own request. Already consumed QR codes cannot be recovered.|\n| `pairingEvent(QJsonObject)` |Receives `id`, `status`, and data for each stage.|\n",
-      "columns": [
-        "Peer API",
-        "Role"
-      ],
-      "rows": [
-        [
-          "`createPairingOffer()`",
-          "The connected host issues a one-time code. Events are distinguished by the returned request ID."
-        ],
-        [
-          "`claimPairingOffer(code, expectedHost)`",
-          "The connected client submits the QR code and host ID."
-        ],
-        [
-          "`confirmPairing(pairingId)`",
-          "The client confirms connection completion after actual host access verification."
-        ],
-        [
-          "`cancelPairing(requestId)`",
-          "Cancel its own request. Already consumed QR codes cannot be recovered."
-        ],
-        [
-          "`pairingEvent(QJsonObject)`",
-          "Receives `id`, `status`, and data for each stage."
-        ]
+      "end_line": 132,
+      "raw": "- Peer API: `createPairingOffer()`; Role: The connected host issues a one-time code. Events are distinguished by the returned request ID.\n- Peer API: `claimPairingOffer(code, expectedHost)`; Role: The connected client submits the QR code and host ID.\n- Peer API: `confirmPairing(pairingId)`; Role: The client confirms connection completion after actual host access verification.\n- Peer API: `cancelPairing(requestId)`; Role: Cancel its own request. Already consumed QR codes cannot be recovered.\n- Peer API: `pairingEvent(QJsonObject)`; Role: Receives `id`, `status`, and data for each stage.\n",
+      "kind": "list",
+      "items": [
+        {
+          "marker": "-",
+          "text": "Peer API: `createPairingOffer()`; Role: The connected host issues a one-time code. Events are distinguished by the returned request ID.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "Peer API: `claimPairingOffer(code, expectedHost)`; Role: The connected client submits the QR code and host ID.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "Peer API: `confirmPairing(pairingId)`; Role: The client confirms connection completion after actual host access verification.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "Peer API: `cancelPairing(requestId)`; Role: Cancel its own request. Already consumed QR codes cannot be recovered.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "Peer API: `pairingEvent(QJsonObject)`; Role: Receives `id`, `status`, and data for each stage.",
+          "checked": null
+        }
       ]
     },
     {
       "id": "b000086",
+      "kind": "blank",
+      "start_line": 133,
+      "end_line": 133,
+      "raw": "\n"
+    },
+    {
+      "id": "b000087",
+      "kind": "paragraph",
+      "start_line": 134,
+      "end_line": 134,
+      "raw": "Wire requests are `pair-offer`, `pair-claim`, `pair-confirm`, and `pair-cancel`, and the response is `type: pairing`. Status is `offered`, `claimed`, `paired`, `error`, `cancelled`, and `expired`. `offered` includes `code`, `peerId`, `name`, and string epoch-millisecond `expires`. `claimed` passes `pairingId`, relative `peerId` · `name`, and `expires` to both sides. The `paired` is delivered to both sides only if that client's confirm is received. SDK The server itself does not determine the meaning of file list inspection, and after receiving the Files list response where `DevicePairing` succeeded, it sends a confirm.\n"
+    },
+    {
+      "id": "b000088",
       "kind": "blank",
       "start_line": 135,
       "end_line": 135,
       "raw": "\n"
     },
     {
-      "id": "b000087",
+      "id": "b000089",
       "kind": "paragraph",
       "start_line": 136,
       "end_line": 136,
-      "raw": "Wire requests are `pair-offer`, `pair-claim`, `pair-confirm`, and `pair-cancel`, and the response is `type: pairing`. Status is `offered`, `claimed`, `paired`, `error`, `cancelled`, and `expired`. `offered` includes `code`, `peerId`, `name`, and string epoch-millisecond `expires`. `claimed` passes `pairingId`, relative `peerId` · `name`, and `expires` to both sides. The `paired` is delivered to both sides only if that client's confirm is received. SDK The server itself does not determine the meaning of file list inspection, and after receiving the Files list response where `DevicePairing` succeeded, it sends a confirm.\n"
+      "raw": "The code is a hex representation of 32 bytes generated by the OS random generator. Server memory stores only the code's SHA-256. Its lifetime is the shorter of 60 seconds and the host authentication's remaining lifetime when issued. It is consumed immediately on claim. Confirmation waits at most 15 seconds and never beyond the QR expiry. Only registered hosts and clients for the same account and service connect. Another account, another host ID, and reuse are rejected with the same error. Connection closure, authentication failure, host unregistration, reissuance, cancellation, or expiry discards the corresponding pending state. Issuance and claim attempts are limited per session to 6 per 30 seconds. The server does not store persistent device relationships or account cookies on disk.\n"
     },
     {
-      "id": "b000088",
+      "id": "b000090",
       "kind": "blank",
       "start_line": 137,
       "end_line": 137,
       "raw": "\n"
     },
     {
-      "id": "b000089",
+      "id": "b000091",
       "kind": "paragraph",
       "start_line": 138,
       "end_line": 138,
-      "raw": "The code is a hex representation of 32 bytes generated by the OS random generator. Server memory stores only the code's SHA-256. Its lifetime is the shorter of 60 seconds and the host authentication's remaining lifetime when issued. It is consumed immediately on claim. Confirmation waits at most 15 seconds and never beyond the QR expiry. Only registered hosts and clients for the same account and service connect. Another account, another host ID, and reuse are rejected with the same error. Connection closure, authentication failure, host unregistration, reissuance, cancellation, or expiry discards the corresponding pending state. Issuance and claim attempts are limited per session to 6 per 30 seconds. The server does not store persistent device relationships or account cookies on disk.\n"
+      "raw": "`iiWebServer.pairing` strictly checks QR parsing, account isolation, host matching, one-time use, blocking another client's confirm, reissuance, cancellation, connection termination, expiration, and attempt limits as actual WebSocket. The install consumer also performs the same pairing check. Existing files, local/remote transfer APIs, and `helloWorld()` are maintained.\n"
     },
     {
-      "id": "b000090",
+      "id": "b000092",
       "kind": "blank",
       "start_line": 139,
       "end_line": 139,
       "raw": "\n"
     },
     {
-      "id": "b000091",
-      "kind": "paragraph",
+      "id": "b000093",
+      "kind": "html",
       "start_line": 140,
       "end_line": 140,
-      "raw": "`iiWebServer.pairing` strictly checks QR parsing, account isolation, host matching, one-time use, blocking another client's confirm, reissuance, cancellation, connection termination, expiration, and attempt limits as actual WebSocket. The install consumer also performs the same pairing check. Existing files, local/remote transfer APIs, and `helloWorld()` are maintained.\n"
+      "raw": "<a id=\"파일-계약\"></a>\n"
     },
     {
-      "id": "b000092",
+      "id": "b000094",
       "kind": "blank",
       "start_line": 141,
       "end_line": 141,
       "raw": "\n"
     },
     {
-      "id": "b000093",
-      "kind": "html",
-      "start_line": 142,
-      "end_line": 142,
-      "raw": "<a id=\"파일-계약\"></a>\n"
-    },
-    {
-      "id": "b000094",
-      "kind": "blank",
-      "start_line": 143,
-      "end_line": 143,
-      "raw": "\n"
-    },
-    {
       "id": "b000095",
       "kind": "heading",
-      "start_line": 144,
-      "end_line": 144,
+      "start_line": 142,
+      "end_line": 142,
       "raw": "## File Contract\n",
       "level": 2,
       "title": "File Contract"
@@ -761,117 +762,112 @@
     {
       "id": "b000096",
       "kind": "blank",
-      "start_line": 145,
-      "end_line": 145,
+      "start_line": 143,
+      "end_line": 143,
       "raw": "\n"
     },
     {
       "id": "b000097",
-      "kind": "table",
-      "start_line": 146,
-      "end_line": 152,
-      "raw": "| op |Request Fields|Response|\n| --- | --- | --- |\n| `list` |`path`, optional string `cursor`|Maximum 256 `entries`, `nextCursor`|\n| `stat` | `path` |String `size`, opaque `version`|\n| `read` |`path`, string `offset`, optional `version`|Maximum 256 KiB base64 `data`, `size`, `offset`, `version`, `eof`|\n| `write` | `path`, base64 `data` |Atomically create new files only, maximum 256 KiB, preserve existing files|\n| `mkdir` | `path` |New directory under existing parent|\n",
-      "columns": [
-        "op",
-        "Request Fields",
-        "Response"
-      ],
-      "rows": [
-        [
-          "`list`",
-          "`path`, optional string `cursor`",
-          "Maximum 256 `entries`, `nextCursor`"
-        ],
-        [
-          "`stat`",
-          "`path`",
-          "String `size`, opaque `version`"
-        ],
-        [
-          "`read`",
-          "`path`, string `offset`, optional `version`",
-          "Maximum 256 KiB base64 `data`, `size`, `offset`, `version`, `eof`"
-        ],
-        [
-          "`write`",
-          "`path`, base64 `data`",
-          "Atomically create new files only, maximum 256 KiB, preserve existing files"
-        ],
-        [
-          "`mkdir`",
-          "`path`",
-          "New directory under existing parent"
-        ]
+      "start_line": 144,
+      "end_line": 148,
+      "raw": "- op: `list`; Request Fields: `path`, optional string `cursor`; Response: Maximum 256 `entries`, `nextCursor`\n- op: `stat`; Request Fields: `path`; Response: String `size`, opaque `version`\n- op: `read`; Request Fields: `path`, string `offset`, optional `version`; Response: Maximum 256 KiB base64 `data`, `size`, `offset`, `version`, `eof`\n- op: `write`; Request Fields: `path`, base64 `data`; Response: Atomically create new files only, maximum 256 KiB, preserve existing files\n- op: `mkdir`; Request Fields: `path`; Response: New directory under existing parent\n",
+      "kind": "list",
+      "items": [
+        {
+          "marker": "-",
+          "text": "op: `list`; Request Fields: `path`, optional string `cursor`; Response: Maximum 256 `entries`, `nextCursor`",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "op: `stat`; Request Fields: `path`; Response: String `size`, opaque `version`",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "op: `read`; Request Fields: `path`, string `offset`, optional `version`; Response: Maximum 256 KiB base64 `data`, `size`, `offset`, `version`, `eof`",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "op: `write`; Request Fields: `path`, base64 `data`; Response: Atomically create new files only, maximum 256 KiB, preserve existing files",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "op: `mkdir`; Request Fields: `path`; Response: New directory under existing parent",
+          "checked": null
+        }
       ]
     },
     {
       "id": "b000098",
+      "kind": "blank",
+      "start_line": 149,
+      "end_line": 149,
+      "raw": "\n"
+    },
+    {
+      "id": "b000099",
+      "kind": "paragraph",
+      "start_line": 150,
+      "end_line": 150,
+      "raw": "Integer size and offset are passed as strings to avoid JSON floating-point loss. Downloads must first receive `stat`, then all chunks with the same `version`. Modified files fail with `file_changed`. Directory page cursors must restart when the directory changes. Delete, overwrite, large upload, synchronization conflict resolution, and OS mount are not included in this API.\n"
+    },
+    {
+      "id": "b000100",
+      "kind": "blank",
+      "start_line": 151,
+      "end_line": 151,
+      "raw": "\n"
+    },
+    {
+      "id": "b000101",
+      "kind": "paragraph",
+      "start_line": 152,
+      "end_line": 152,
+      "raw": "Unix file provision uses `openat`, `O_NOFOLLOW`, directory FD, and inode/device checks. Rejects symbolic links, parent path moves, redirections, and replaced roots. New files are published via `linkat` after completing a temporary file in the same directory, so they do not overwrite existing files. Applications also check contracts such as root guard Society UUID. On Windows, requests are rejected until a safe native handle implementation is available by default `FileShare`. Transfer and relay layers and custom handlers are separated based on Qt.\n"
+    },
+    {
+      "id": "b000102",
       "kind": "blank",
       "start_line": 153,
       "end_line": 153,
       "raw": "\n"
     },
     {
-      "id": "b000099",
+      "id": "b000103",
       "kind": "paragraph",
       "start_line": 154,
       "end_line": 154,
-      "raw": "Integer size and offset are passed as strings to avoid JSON floating-point loss. Downloads must first receive `stat`, then all chunks with the same `version`. Modified files fail with `file_changed`. Directory page cursors must restart when the directory changes. Delete, overwrite, large upload, synchronization conflict resolution, and OS mount are not included in this API.\n"
+      "raw": "Message 1 MiB, send queue 4 MiB, 128 connections, concurrent requests per device 32, total relay requests 1024, limited to 64 local connections. Relay operators can view file traffic. Each connection to the relay is TLS, but the end-to-end encryption store is not. No account cookies or file data are logged to the relay.\n"
     },
     {
-      "id": "b000100",
+      "id": "b000104",
       "kind": "blank",
       "start_line": 155,
       "end_line": 155,
       "raw": "\n"
     },
     {
-      "id": "b000101",
-      "kind": "paragraph",
+      "id": "b000105",
+      "kind": "html",
       "start_line": 156,
       "end_line": 156,
-      "raw": "Unix file provision uses `openat`, `O_NOFOLLOW`, directory FD, and inode/device checks. Rejects symbolic links, parent path moves, redirections, and replaced roots. New files are published via `linkat` after completing a temporary file in the same directory, so they do not overwrite existing files. Applications also check contracts such as root guard Society UUID. On Windows, requests are rejected until a safe native handle implementation is available by default `FileShare`. Transfer and relay layers and custom handlers are separated based on Qt.\n"
+      "raw": "<a id=\"중계-실행\"></a>\n"
     },
     {
-      "id": "b000102",
+      "id": "b000106",
       "kind": "blank",
       "start_line": 157,
       "end_line": 157,
       "raw": "\n"
     },
     {
-      "id": "b000103",
-      "kind": "paragraph",
-      "start_line": 158,
-      "end_line": 158,
-      "raw": "Message 1 MiB, send queue 4 MiB, 128 connections, concurrent requests per device 32, total relay requests 1024, limited to 64 local connections. Relay operators can view file traffic. Each connection to the relay is TLS, but the end-to-end encryption store is not. No account cookies or file data are logged to the relay.\n"
-    },
-    {
-      "id": "b000104",
-      "kind": "blank",
-      "start_line": 159,
-      "end_line": 159,
-      "raw": "\n"
-    },
-    {
-      "id": "b000105",
-      "kind": "html",
-      "start_line": 160,
-      "end_line": 160,
-      "raw": "<a id=\"중계-실행\"></a>\n"
-    },
-    {
-      "id": "b000106",
-      "kind": "blank",
-      "start_line": 161,
-      "end_line": 161,
-      "raw": "\n"
-    },
-    {
       "id": "b000107",
       "kind": "heading",
-      "start_line": 162,
-      "end_line": 162,
+      "start_line": 158,
+      "end_line": 158,
       "raw": "## Run relay\n",
       "level": 2,
       "title": "Run relay"
@@ -879,15 +875,15 @@
     {
       "id": "b000108",
       "kind": "blank",
-      "start_line": 163,
-      "end_line": 163,
+      "start_line": 159,
+      "end_line": 159,
       "raw": "\n"
     },
     {
       "id": "b000109",
       "kind": "fenced_code",
-      "start_line": 164,
-      "end_line": 168,
+      "start_line": 160,
+      "end_line": 164,
       "raw": "```sh\nbuild/ii-server-relay --address 0.0.0.0 --port 9443 \\\n  --certificate /secure/fullchain.pem --key /secure/private-key.pem \\\n  --session-url https://iisacc.com/Account/GraphQL\n```\n",
       "language": "sh",
       "code": "build/ii-server-relay --address 0.0.0.0 --port 9443 \\\n  --certificate /secure/fullchain.pem --key /secure/private-key.pem \\\n  --session-url https://iisacc.com/Account/GraphQL\n",
@@ -896,43 +892,43 @@
     {
       "id": "b000110",
       "kind": "blank",
-      "start_line": 169,
-      "end_line": 169,
+      "start_line": 165,
+      "end_line": 165,
       "raw": "\n"
     },
     {
       "id": "b000111",
       "kind": "paragraph",
-      "start_line": 170,
-      "end_line": 170,
+      "start_line": 166,
+      "end_line": 166,
       "raw": "When using an existing HTTPS reverse proxy, bind the relay to `127.0.0.1:9443` and expose only WSS externally. The proxy supports WebSocket upgrade and connection lifetime must be longer than 60 seconds. Consumer apps must set the public relay URL. Implementation and loopback verification in this repository are not evidence of deployment on public servers or execution in other physical networks. Do not create new paid infrastructure.\n"
     },
     {
       "id": "b000112",
       "kind": "blank",
-      "start_line": 171,
-      "end_line": 171,
+      "start_line": 167,
+      "end_line": 167,
       "raw": "\n"
     },
     {
       "id": "b000113",
       "kind": "html",
-      "start_line": 172,
-      "end_line": 172,
+      "start_line": 168,
+      "end_line": 168,
       "raw": "<a id=\"빌드설치\"></a>\n"
     },
     {
       "id": "b000114",
       "kind": "blank",
-      "start_line": 173,
-      "end_line": 173,
+      "start_line": 169,
+      "end_line": 169,
       "raw": "\n"
     },
     {
       "id": "b000115",
       "kind": "heading",
-      "start_line": 174,
-      "end_line": 174,
+      "start_line": 170,
+      "end_line": 170,
       "raw": "## Build and Install\n",
       "level": 2,
       "title": "Build and Install"
@@ -940,15 +936,15 @@
     {
       "id": "b000116",
       "kind": "blank",
-      "start_line": 175,
-      "end_line": 175,
+      "start_line": 171,
+      "end_line": 171,
       "raw": "\n"
     },
     {
       "id": "b000117",
       "kind": "fenced_code",
-      "start_line": 176,
-      "end_line": 186,
+      "start_line": 172,
+      "end_line": 182,
       "raw": "```sh\nnetwork_prefix=\"${IINETWORK_PREFIX:-$HOME/.local/SDK/iiNetwork}\"\nsdk_prefix=\"$HOME/.local/SDK\"\ncmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON \\\n  -DCMAKE_PREFIX_PATH=\"$network_prefix;$sdk_prefix/iiSDKCore;$sdk_prefix/iiJson;$sdk_prefix/iiFileProvider;/Volumes/Storage/Qt/6.8.3/macos\" \\\n  -DCMAKE_INSTALL_PREFIX=\"$HOME/.local/SDK/iiWebServer\"\ncmake --build build --parallel 4\nctest --test-dir build --output-on-failure \\\n  -R '^iiWebServer\\.(source_layout|resource_runner|resource_paths|resource_links|resource_fixture|install_policy|fixture_cleanup|hello_world|optional_backends)$'\ncmake --install build\n```\n",
       "language": "sh",
       "code": "network_prefix=\"${IINETWORK_PREFIX:-$HOME/.local/SDK/iiNetwork}\"\nsdk_prefix=\"$HOME/.local/SDK\"\ncmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON \\\n  -DCMAKE_PREFIX_PATH=\"$network_prefix;$sdk_prefix/iiSDKCore;$sdk_prefix/iiJson;$sdk_prefix/iiFileProvider;/Volumes/Storage/Qt/6.8.3/macos\" \\\n  -DCMAKE_INSTALL_PREFIX=\"$HOME/.local/SDK/iiWebServer\"\ncmake --build build --parallel 4\nctest --test-dir build --output-on-failure \\\n  -R '^iiWebServer\\.(source_layout|resource_runner|resource_paths|resource_links|resource_fixture|install_policy|fixture_cleanup|hello_world|optional_backends)$'\ncmake --install build\n",
@@ -957,43 +953,43 @@
     {
       "id": "b000118",
       "kind": "blank",
-      "start_line": 187,
-      "end_line": 187,
+      "start_line": 183,
+      "end_line": 183,
       "raw": "\n"
     },
     {
       "id": "b000119",
       "kind": "paragraph",
-      "start_line": 188,
-      "end_line": 195,
+      "start_line": 184,
+      "end_line": 191,
       "raw": "`install.sh` runs the same non-server checks by default. Set\n`IIWEBSERVER_RUN_INTEGRATION_TESTS=1` only when starting local test servers and\nprotocol processes is intended. The full CTest suite remains available. Build\noutput stays in `build/`; test certificates and transient runtime files use\nisolated `resources/` workspaces and are removed after each test. See\n[BuildLayout.md](docs/BuildLayout.md). Installed-consumer builds are separate\nexplicit checks, not extra default build trees. The install target is\n`iiWebServer::iiWebServer`. It maintains the existing `helloWorld()` ABI.\n"
     },
     {
       "id": "b000120",
       "kind": "blank",
-      "start_line": 196,
-      "end_line": 196,
+      "start_line": 192,
+      "end_line": 192,
       "raw": "\n"
     },
     {
       "id": "b000121",
       "kind": "html",
-      "start_line": 197,
-      "end_line": 197,
+      "start_line": 193,
+      "end_line": 193,
       "raw": "<a id=\"의존성-검토\"></a>\n"
     },
     {
       "id": "b000122",
       "kind": "blank",
-      "start_line": 198,
-      "end_line": 198,
+      "start_line": 194,
+      "end_line": 194,
       "raw": "\n"
     },
     {
       "id": "b000123",
       "kind": "heading",
-      "start_line": 199,
-      "end_line": 199,
+      "start_line": 195,
+      "end_line": 195,
       "raw": "## Dependency Review\n",
       "level": 2,
       "title": "Dependency Review"
@@ -1001,57 +997,57 @@
     {
       "id": "b000124",
       "kind": "blank",
-      "start_line": 200,
-      "end_line": 200,
+      "start_line": 196,
+      "end_line": 196,
       "raw": "\n"
     },
     {
       "id": "b000125",
       "kind": "paragraph",
-      "start_line": 201,
-      "end_line": 201,
+      "start_line": 197,
+      "end_line": 197,
       "raw": "The compatibility SDK requires C++23, iiNetwork 0.6.1+, iiJson 0.1.2+, iiSDKCore, iiFileProvider and Qt 6.8.3 Core for its GUI-facing QObject/JSON contract. The HTTP-only component retains its iiNetwork 0.5+ requirement. Qt Network and Qt WebSockets are not dependencies. Native sockets, TLS validation and RFC 6455 framing are owned by iiNetwork; the Qt adapter only forwards events on the owning GUI thread. No paid service is required.\n"
     },
     {
       "id": "b000126",
+      "kind": "blank",
+      "start_line": 198,
+      "end_line": 198,
+      "raw": "\n"
+    },
+    {
+      "id": "b000127",
+      "kind": "paragraph",
+      "start_line": 199,
+      "end_line": 199,
+      "raw": "`Address` is `ii::network::IpAddress`; use `Address::parse()`, `Address::loopback()` or `Address::any()`. `TlsConfiguration` is `ii::network::TlsOptions`; configure `policy.identity` and `policy.ca_file` directly. LAN pins use iiNetwork's explicit `trusted_certificate_sha256` policy, with certificate validity and purpose checks retained. See [network implementation and consumer migration](docs/Network.md).\n"
+    },
+    {
+      "id": "b000128",
+      "kind": "blank",
+      "start_line": 200,
+      "end_line": 200,
+      "raw": "\n"
+    },
+    {
+      "id": "b000129",
+      "kind": "html",
+      "start_line": 201,
+      "end_line": 201,
+      "raw": "<a id=\"라이선스\"></a>\n"
+    },
+    {
+      "id": "b000130",
       "kind": "blank",
       "start_line": 202,
       "end_line": 202,
       "raw": "\n"
     },
     {
-      "id": "b000127",
-      "kind": "paragraph",
-      "start_line": 203,
-      "end_line": 203,
-      "raw": "`Address` is `ii::network::IpAddress`; use `Address::parse()`, `Address::loopback()` or `Address::any()`. `TlsConfiguration` is `ii::network::TlsOptions`; configure `policy.identity` and `policy.ca_file` directly. LAN pins use iiNetwork's explicit `trusted_certificate_sha256` policy, with certificate validity and purpose checks retained. See [network implementation and consumer migration](docs/Network.md).\n"
-    },
-    {
-      "id": "b000128",
-      "kind": "blank",
-      "start_line": 204,
-      "end_line": 204,
-      "raw": "\n"
-    },
-    {
-      "id": "b000129",
-      "kind": "html",
-      "start_line": 205,
-      "end_line": 205,
-      "raw": "<a id=\"라이선스\"></a>\n"
-    },
-    {
-      "id": "b000130",
-      "kind": "blank",
-      "start_line": 206,
-      "end_line": 206,
-      "raw": "\n"
-    },
-    {
       "id": "b000131",
       "kind": "heading",
-      "start_line": 207,
-      "end_line": 207,
+      "start_line": 203,
+      "end_line": 203,
       "raw": "## License\n",
       "level": 2,
       "title": "License"
@@ -1059,43 +1055,73 @@
     {
       "id": "b000132",
       "kind": "blank",
-      "start_line": 208,
-      "end_line": 208,
+      "start_line": 204,
+      "end_line": 204,
       "raw": "\n"
     },
     {
       "id": "b000133",
       "kind": "paragraph",
-      "start_line": 209,
-      "end_line": 209,
+      "start_line": 205,
+      "end_line": 205,
       "raw": "SPDX-License-Identifier: Apache-2.0. Its own code follows [LICENSE](LICENSE). It does not replace the separate licenses of external libraries such as Qt.\n"
     },
     {
       "id": "b000134",
+      "kind": "blank",
+      "start_line": 206,
+      "end_line": 206,
+      "raw": "\n"
+    },
+    {
+      "id": "b000135",
+      "kind": "paragraph",
+      "start_line": 207,
+      "end_line": 207,
+      "raw": "`ii-web-server` is a diagnostic executable that uses the same SDK even without a consumer app. It hosts `--root`, `--relay`, `--id`, and `--credential-file`, reads a chunk via `--peer ID --path relative/path --read`, or reads the list without `--read`. It passes LAN and `--certificate` together to the public `--key` listener. It can force a remote path via `--no-local`. The credential file is set to be readable only by the owner and is not included in version control. `iiWebServer.process_hosting` verifies the actual file bytes from both paths via the HTTP authentication verification server and separate relay, host, and client processes.\n"
+    },
+    {
+      "id": "b000136",
+      "kind": "blank",
+      "start_line": 208,
+      "end_line": 208,
+      "raw": "\n"
+    },
+    {
+      "id": "b000154",
+      "kind": "heading",
+      "start_line": 209,
+      "end_line": 209,
+      "raw": "## Hosting policy and volume observations\n",
+      "level": 2,
+      "title": "Hosting policy and volume observations"
+    },
+    {
+      "id": "b000155",
       "kind": "blank",
       "start_line": 210,
       "end_line": 210,
       "raw": "\n"
     },
     {
-      "id": "b000135",
+      "id": "b000156",
       "kind": "paragraph",
       "start_line": 211,
-      "end_line": 211,
-      "raw": "`ii-web-server` is a diagnostic executable that uses the same SDK even without a consumer app. It hosts `--root`, `--relay`, `--id`, and `--credential-file`, reads a chunk via `--peer ID --path relative/path --read`, or reads the list without `--read`. It passes LAN and `--certificate` together to the public `--key` listener. It can force a remote path via `--no-local`. The credential file is set to be readable only by the owner and is not included in version control. `iiWebServer.process_hosting` verifies the actual file bytes from both paths via the HTTP authentication verification server and separate relay, host, and client processes.\n"
+      "end_line": 218,
+      "raw": "The Compatibility component provides `HostPolicy` to maintain independent volume\nregistrations, explicit user/device/agent grants, and monitoring snapshots in a\ncaller-owned state. `VolumeProbe` reads capacity and detects root replacement on\nsupported platforms. C and Python bindings are provided for both. These APIs do\nnot start a daemon or automatically connect policy decisions to a network file\nhandler. Actual device authentication, storage persistence, S.M.A.R.T. collection,\nsynchronization, and compute execution remain the application's responsibility.\nSee [hosting policy](docs/HostingPolicy.md) for the trust boundaries and limits.\n"
     },
     {
-      "id": "b000136",
+      "id": "b000157",
       "kind": "blank",
-      "start_line": 212,
-      "end_line": 212,
+      "start_line": 219,
+      "end_line": 219,
       "raw": "\n"
     },
     {
       "id": "b000137",
       "kind": "heading",
-      "start_line": 213,
-      "end_line": 213,
+      "start_line": 220,
+      "end_line": 220,
       "raw": "## Source layout\n",
       "level": 2,
       "title": "Source layout"
@@ -1103,43 +1129,43 @@
     {
       "id": "b000138",
       "kind": "blank",
-      "start_line": 214,
-      "end_line": 214,
+      "start_line": 221,
+      "end_line": 221,
       "raw": "\n"
     },
     {
       "id": "b000139",
       "kind": "paragraph",
-      "start_line": 215,
-      "end_line": 215,
+      "start_line": 222,
+      "end_line": 222,
       "raw": "Implementation files and their headers live together under `src/`. Existing feature and platform subdirectories retain their responsibilities. Build configuration, tests, documentation, resources, and maintenance scripts remain at the project root. Configure and build using the repository-local `build/` directory.\n"
     },
     {
       "id": "b000140",
       "kind": "blank",
-      "start_line": 216,
-      "end_line": 216,
+      "start_line": 223,
+      "end_line": 223,
       "raw": "\n"
     },
     {
       "id": "b000141",
       "kind": "html",
-      "start_line": 217,
-      "end_line": 217,
+      "start_line": 224,
+      "end_line": 224,
       "raw": "<a id=\"계정-graphql-인증\"></a>\n"
     },
     {
       "id": "b000142",
       "kind": "blank",
-      "start_line": 218,
-      "end_line": 218,
+      "start_line": 225,
+      "end_line": 225,
       "raw": "\n"
     },
     {
       "id": "b000143",
       "kind": "heading",
-      "start_line": 219,
-      "end_line": 219,
+      "start_line": 226,
+      "end_line": 226,
       "raw": "## Account GraphQL Authentication\n",
       "level": 2,
       "title": "Account GraphQL Authentication"
@@ -1147,50 +1173,50 @@
     {
       "id": "b000144",
       "kind": "blank",
-      "start_line": 220,
-      "end_line": 220,
+      "start_line": 227,
+      "end_line": 227,
       "raw": "\n"
     },
     {
       "id": "b000145",
       "kind": "paragraph",
-      "start_line": 221,
-      "end_line": 221,
+      "start_line": 228,
+      "end_line": 228,
       "raw": "`SessionAuthenticator` and `--session-url` receive the GraphQL endpoint. The default is `https://iisacc.com/Account/GraphQL`. The `POST` body is `{\"query\":\"query AccountSession { accountSession { account { sub } } }\"}` and only reads `data.accountSession.account.sub` as the authentication subject. It does not authenticate partial responses with errors, null accounts, incorrect Content-Type, or redirects. It updates the relay and server endpoint together.\n"
     },
     {
       "id": "b000146",
       "kind": "blank",
-      "start_line": 222,
-      "end_line": 222,
+      "start_line": 229,
+      "end_line": 229,
       "raw": "\n"
     },
     {
       "id": "b000147",
       "kind": "paragraph",
-      "start_line": 223,
-      "end_line": 223,
+      "start_line": 230,
+      "end_line": 230,
       "raw": "LAN applications can require mutual account proofs with `setPairingAuthentication`. Proofs bind both peer IDs, pinned certificate, one-use offer and client nonce with separate client/host roles. Authentication precedes Files access. Legacy clients fail closed when callbacks are installed.\n"
     },
     {
       "id": "b000148",
       "kind": "blank",
-      "start_line": 224,
-      "end_line": 224,
+      "start_line": 231,
+      "end_line": 231,
       "raw": "\n"
     },
     {
       "id": "b000149",
       "kind": "html",
-      "start_line": 225,
-      "end_line": 225,
+      "start_line": 232,
+      "end_line": 232,
       "raw": "<!-- workspace-docs:readme:start -->\n"
     },
     {
       "id": "b000150",
       "kind": "heading",
-      "start_line": 226,
-      "end_line": 226,
+      "start_line": 233,
+      "end_line": 233,
       "raw": "## Documentation entry points\n",
       "level": 2,
       "title": "Documentation entry points"
@@ -1198,15 +1224,15 @@
     {
       "id": "b000151",
       "kind": "blank",
-      "start_line": 227,
-      "end_line": 227,
+      "start_line": 234,
+      "end_line": 234,
       "raw": "\n"
     },
     {
       "id": "b000152",
       "kind": "list",
-      "start_line": 228,
-      "end_line": 231,
+      "start_line": 235,
+      "end_line": 238,
       "raw": "- Human overview: this English `README.md`.\n- Agent instructions: [AGENT.md](AGENT.md).\n- Human documentation: [documentation index](docs/README.md).\n- Structured agent documentation: [agent index](docs/agent-index.json).\n",
       "items": [
         {
@@ -1234,8 +1260,8 @@
     {
       "id": "b000153",
       "kind": "html",
-      "start_line": 232,
-      "end_line": 232,
+      "start_line": 239,
+      "end_line": 239,
       "raw": "<!-- workspace-docs:readme:end -->\n"
     }
   ],
@@ -1318,7 +1344,7 @@
       "level": 2,
       "title": "File Contract",
       "anchor": "file-contract",
-      "start_line": 144
+      "start_line": 142
     },
     {
       "block_id": "b000107",
@@ -1326,7 +1352,7 @@
       "level": 2,
       "title": "Run relay",
       "anchor": "run-relay",
-      "start_line": 162
+      "start_line": 158
     },
     {
       "block_id": "b000115",
@@ -1334,7 +1360,7 @@
       "level": 2,
       "title": "Build and Install",
       "anchor": "build-and-install",
-      "start_line": 174
+      "start_line": 170
     },
     {
       "block_id": "b000123",
@@ -1342,7 +1368,7 @@
       "level": 2,
       "title": "Dependency Review",
       "anchor": "dependency-review",
-      "start_line": 199
+      "start_line": 195
     },
     {
       "block_id": "b000131",
@@ -1350,7 +1376,15 @@
       "level": 2,
       "title": "License",
       "anchor": "license",
-      "start_line": 207
+      "start_line": 203
+    },
+    {
+      "block_id": "b000154",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "Hosting policy and volume observations",
+      "anchor": "hosting-policy-and-volume-observations",
+      "start_line": 209
     },
     {
       "block_id": "b000137",
@@ -1358,7 +1392,7 @@
       "level": 2,
       "title": "Source layout",
       "anchor": "source-layout",
-      "start_line": 213
+      "start_line": 220
     },
     {
       "block_id": "b000143",
@@ -1366,7 +1400,7 @@
       "level": 2,
       "title": "Account GraphQL Authentication",
       "anchor": "account-graphql-authentication",
-      "start_line": 219
+      "start_line": 226
     },
     {
       "block_id": "b000150",
@@ -1374,7 +1408,7 @@
       "level": 2,
       "title": "Documentation entry points",
       "anchor": "documentation-entry-points",
-      "start_line": 226
+      "start_line": 233
     }
   ],
   "indexes": {
@@ -1416,35 +1450,35 @@
       },
       {
         "block_id": "b000089",
-        "line": 138,
+        "line": 136,
         "text": "The code is a hex representation of 32 bytes generated by the OS random generator. Server memory stores only the code's SHA-256. Its lifetime is the shorter of 60 seconds and the host authentication's remaining lifetime when issued. It is consumed immediately on claim. Confirmation waits at most 15 seconds and never beyond the QR expiry. Only registered hosts and clients for the same account and service connect. Another account, another host ID, and reuse are rejected with the same error. Connection closure, authentication failure, host unregistration, reissuance, cancellation, or expiry discards the corresponding pending state. Issuance and claim attempts are limited per session to 6 per 30 seconds. The server does not store persistent device relationships or account cookies on disk.",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
         "block_id": "b000099",
-        "line": 154,
+        "line": 150,
         "text": "Integer size and offset are passed as strings to avoid JSON floating-point loss. Downloads must first receive `stat`, then all chunks with the same `version`. Modified files fail with `file_changed`. Directory page cursors must restart when the directory changes. Delete, overwrite, large upload, synchronization conflict resolution, and OS mount are not included in this API.",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
         "block_id": "b000101",
-        "line": 156,
+        "line": 152,
         "text": "Unix file provision uses `openat`, `O_NOFOLLOW`, directory FD, and inode/device checks. Rejects symbolic links, parent path moves, redirections, and replaced roots. New files are published via `linkat` after completing a temporary file in the same directory, so they do not overwrite existing files. Applications also check contracts such as root guard Society UUID. On Windows, requests are rejected until a safe native handle implementation is available by default `FileShare`. Transfer and relay layers and custom handlers are separated based on Qt.",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
         "block_id": "b000111",
-        "line": 170,
+        "line": 166,
         "text": "When using an existing HTTPS reverse proxy, bind the relay to `127.0.0.1:9443` and expose only WSS externally. The proxy supports WebSocket upgrade and connection lifetime must be longer than 60 seconds. Consumer apps must set the public relay URL. Implementation and loopback verification in this repository are not evidence of deployment on public servers or execution in other physical networks. Do not create new paid infrastructure.",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
         "block_id": "b000125",
-        "line": 201,
+        "line": 197,
         "text": "The compatibility SDK requires C++23, iiNetwork 0.6.1+, iiJson 0.1.2+, iiSDKCore, iiFileProvider and Qt 6.8.3 Core for its GUI-facing QObject/JSON contract. The HTTP-only component retains its iiNetwork 0.5+ requirement. Qt Network and Qt WebSockets are not dependencies. Native sockets, TLS validation and RFC 6455 framing are owned by iiNetwork; the Qt adapter only forwards events on the owning GUI thread. No paid service is required.",
         "basis": "lexical_match",
         "context": "paragraph"
@@ -1510,114 +1544,56 @@
         "label": "BuildLayout.md",
         "target": "docs/BuildLayout.md",
         "kind": "relative",
-        "line": 193
+        "line": 189
       },
       {
         "block_id": "b000127",
         "label": "network implementation and consumer migration",
         "target": "docs/Network.md",
         "kind": "relative",
-        "line": 203
+        "line": 199
       },
       {
         "block_id": "b000133",
         "label": "LICENSE",
         "target": "LICENSE",
         "kind": "relative",
-        "line": 209
+        "line": 205
+      },
+      {
+        "block_id": "b000156",
+        "label": "hosting policy",
+        "target": "docs/HostingPolicy.md",
+        "kind": "relative",
+        "line": 218
       },
       {
         "block_id": "b000152",
         "label": "AGENT.md",
         "target": "AGENT.md",
         "kind": "relative",
-        "line": 229
+        "line": 236
       },
       {
         "block_id": "b000152",
         "label": "documentation index",
         "target": "docs/README.md",
         "kind": "relative",
-        "line": 230
+        "line": 237
       },
       {
         "block_id": "b000152",
         "label": "agent index",
         "target": "docs/agent-index.json",
         "kind": "relative",
-        "line": 231
+        "line": 238
       }
     ],
-    "tables": [
-      {
-        "block_id": "b000085",
-        "columns": [
-          "Peer API",
-          "Role"
-        ],
-        "rows": [
-          [
-            "`createPairingOffer()`",
-            "The connected host issues a one-time code. Events are distinguished by the returned request ID."
-          ],
-          [
-            "`claimPairingOffer(code, expectedHost)`",
-            "The connected client submits the QR code and host ID."
-          ],
-          [
-            "`confirmPairing(pairingId)`",
-            "The client confirms connection completion after actual host access verification."
-          ],
-          [
-            "`cancelPairing(requestId)`",
-            "Cancel its own request. Already consumed QR codes cannot be recovered."
-          ],
-          [
-            "`pairingEvent(QJsonObject)`",
-            "Receives `id`, `status`, and data for each stage."
-          ]
-        ]
-      },
-      {
-        "block_id": "b000097",
-        "columns": [
-          "op",
-          "Request Fields",
-          "Response"
-        ],
-        "rows": [
-          [
-            "`list`",
-            "`path`, optional string `cursor`",
-            "Maximum 256 `entries`, `nextCursor`"
-          ],
-          [
-            "`stat`",
-            "`path`",
-            "String `size`, opaque `version`"
-          ],
-          [
-            "`read`",
-            "`path`, string `offset`, optional `version`",
-            "Maximum 256 KiB base64 `data`, `size`, `offset`, `version`, `eof`"
-          ],
-          [
-            "`write`",
-            "`path`, base64 `data`",
-            "Atomically create new files only, maximum 256 KiB, preserve existing files"
-          ],
-          [
-            "`mkdir`",
-            "`path`",
-            "New directory under existing parent"
-          ]
-        ]
-      }
-    ]
+    "tables": []
   },
   "provenance": {
     "generator": "workspace-docs",
-    "version": "1.0.0",
+    "version": "1.0.0+manual-projection",
     "profile": "lossless-blocks-v1",
     "derived": true
   }

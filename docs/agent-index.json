@@ -13,15 +13,15 @@
     {
       "document_id": "urn:iisacc:document:130de6bbb4986a8a9f107e57d720842cd3ca3a75daa4b55db0a415d409d2834b",
       "source": "AGENT.md",
-      "agent_json": "docs/entrypoints/AGENT.agent.json",
+      "agent_json": "docs/Entrypoints/AGENT.agent.json",
       "source_sha256": "c1f855f35b84e528b77ebd75b411069c26530469890f2b8d3ef294509d50dbba",
       "role": "instructions"
     },
     {
       "document_id": "urn:iisacc:document:8a59e762d6237a45cac2abe8e98a7d6393b806a5148b8e481a070f07f96fe465",
       "source": "README.md",
-      "agent_json": "docs/entrypoints/README.agent.json",
-      "source_sha256": "a005282f8ed7688d61fd97e4c1b9c23fa4bfae6a7383475bb1fa28eea8c0d2b1",
+      "agent_json": "docs/Entrypoints/README.agent.json",
+      "source_sha256": "a7588729fef079321c5bb91992e4d344dc17f5b4202a470ef4dd449156c741d2",
       "role": "overview"
     },
     {
@@ -42,14 +42,21 @@
       "document_id": "urn:iisacc:document:3b06a883dd5d3d1757377d997c5ffe9d88c737cb1de87e542301e70bf74a0682",
       "source": "docs/FileTransfer.md",
       "agent_json": "docs/FileTransfer.agent.json",
-      "source_sha256": "80d04706fdf7f27d887a771de60f5716963cc7efe3f4621c3c9a8a260dc07361",
+      "source_sha256": "bd33bc77dcd1ad100b7e89f70559fd5329c39fda44c02ee6d706d819cd030e52",
+      "role": "guide"
+    },
+    {
+      "document_id": "urn:iisacc:document:c7c5b547210a754d8699ea939dfcbf18adb9c4b396f80f98ee758e9268a23f5a",
+      "source": "docs/HostingPolicy.md",
+      "agent_json": "docs/HostingPolicy.agent.json",
+      "source_sha256": "b4d8322c94f34aeffd103f3750a27e623fd076f7b45dbaba71eb536001662e61",
       "role": "guide"
     },
     {
       "document_id": "urn:iisacc:document:0f47d7410c2c9fed92a91c224281cd6d830a653dac52a24cc83e65cdd3f0a512",
       "source": "docs/HttpServer.md",
       "agent_json": "docs/HttpServer.agent.json",
-      "source_sha256": "ddfc322fcf0a0fb52c605fa6ddc1af3285c585fab8b106c8c9ced748595aa5e1",
+      "source_sha256": "3d4e9d8e53b68b987a28e3a65501889de2adb804e6f759724293995a241c8ec8",
       "role": "guide"
     },
     {
@@ -63,7 +70,7 @@
       "document_id": "urn:iisacc:document:27a5256e7924def7a2461d30e8fe12c57cc4c81be101f7488059b635ddf40346",
       "source": "docs/README.md",
       "agent_json": "docs/README.agent.json",
-      "source_sha256": "5482b66cd3a4a828ae9ef8c3788101a1cdbfaf6da42f602275f4223f22c5e516",
+      "source_sha256": "779109380b2326e8328ec9f90deb5785edd5f4d89a54e71b4f450e26b600e576",
       "role": "overview"
     },
     {
@@ -98,7 +105,7 @@
       "document_id": "urn:iisacc:document:78f59d79f4f5d08c4413ea051a661bf392ac87dd247b808c87207fbb07afce6d",
       "source": "docs/documentation-structure.md",
       "agent_json": "docs/documentation-structure.agent.json",
-      "source_sha256": "4e26acb5cc79aaa74a713ba8ac34d1efe9b4f8c2e63cd5e3a60efb936d019f27",
+      "source_sha256": "cec553b5bb994a920c7048ce9ea3716d18a7cb370cd107d60fd41ef2a4503276",
       "role": "guide"
     }
   ],
@@ -111,7 +118,7 @@
   },
   "provenance": {
     "generator": "workspace-docs",
-    "version": "1.0.0",
+    "version": "1.0.0+manual-projection",
     "profile": "lossless-blocks-v1",
     "derived": true
   }

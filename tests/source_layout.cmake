@@ -9,7 +9,9 @@ foreach(_file Http/HttpServer.h Http/HttpServer.cpp Http/HttpExport.h
         Transport/NetworkTransport.h Transport/NetworkTransport.cpp
         Protocol/Protocol.h Protocol/BinaryFrame.h Peers/LanPeer.h Peers/LanPeer.cpp
         FileSharing/FileShare.cpp Transfer/Transfer.h Transfer/Transfer.cpp
-        Storage/StorageBridge.h Storage/StorageBridge.cpp)
+        Storage/StorageBridge.h Storage/StorageBridge.cpp
+        Hosting/HostPolicy.h Hosting/HostPolicy.cpp Hosting/HostPolicyC.h Hosting/HostPolicyC.cpp
+        Hosting/VolumeProbe.h Hosting/VolumeProbe.cpp Hosting/VolumeProbeC.h Hosting/VolumeProbeC.cpp)
     if(NOT EXISTS "${SOURCE_ROOT}/src/${_file}")
         message(FATAL_ERROR "Missing source in its responsibility directory: ${_file}")
     endif()

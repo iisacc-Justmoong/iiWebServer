@@ -10,9 +10,9 @@
   },
   "source": {
     "path": "docs/README.md",
-    "sha256": "5482b66cd3a4a828ae9ef8c3788101a1cdbfaf6da42f602275f4223f22c5e516",
-    "bytes": 1250,
-    "line_count": 22,
+    "sha256": "779109380b2326e8328ec9f90deb5785edd5f4d89a54e71b4f450e26b600e576",
+    "bytes": 1540,
+    "line_count": 21,
     "encoding": "utf-8",
     "language": "en"
   },
@@ -77,70 +77,83 @@
     },
     {
       "id": "b000008",
-      "kind": "table",
       "start_line": 8,
-      "end_line": 21,
-      "raw": "| Document | Agent JSON |\n| --- | --- |\n| [`AGENT.md`](../AGENT.md) | [JSON](entrypoints/AGENT.agent.json) |\n| [`README.md`](../README.md) | [JSON](entrypoints/README.agent.json) |\n| [`docs/BuildLayout.md`](BuildLayout.md) | [JSON](BuildLayout.agent.json) |\n| [`docs/FILE_PROVIDER.md`](FILE_PROVIDER.md) | [JSON](FILE_PROVIDER.agent.json) |\n| [`docs/FileTransfer.md`](FileTransfer.md) | [JSON](FileTransfer.agent.json) |\n| [`docs/HttpServer.md`](HttpServer.md) | [JSON](HttpServer.agent.json) |\n| [`docs/Network.md`](Network.md) | [JSON](Network.agent.json) |\n| [`docs/SourceLayout.md`](SourceLayout.md) | [JSON](SourceLayout.agent.json) |\n| [`docs/Windows.md`](Windows.md) | [JSON](Windows.agent.json) |\n| [`docs/WindowsBuildAndRun.md`](WindowsBuildAndRun.md) | [JSON](WindowsBuildAndRun.agent.json) |\n| [`docs/WindowsShutdown.md`](WindowsShutdown.md) | [JSON](WindowsShutdown.agent.json) |\n| [`docs/documentation-structure.md`](documentation-structure.md) | [JSON](documentation-structure.agent.json) |\n",
-      "columns": [
-        "Document",
-        "Agent JSON"
-      ],
-      "rows": [
-        [
-          "[`AGENT.md`](../AGENT.md)",
-          "[JSON](entrypoints/AGENT.agent.json)"
-        ],
-        [
-          "[`README.md`](../README.md)",
-          "[JSON](entrypoints/README.agent.json)"
-        ],
-        [
-          "[`docs/BuildLayout.md`](BuildLayout.md)",
-          "[JSON](BuildLayout.agent.json)"
-        ],
-        [
-          "[`docs/FILE_PROVIDER.md`](FILE_PROVIDER.md)",
-          "[JSON](FILE_PROVIDER.agent.json)"
-        ],
-        [
-          "[`docs/FileTransfer.md`](FileTransfer.md)",
-          "[JSON](FileTransfer.agent.json)"
-        ],
-        [
-          "[`docs/HttpServer.md`](HttpServer.md)",
-          "[JSON](HttpServer.agent.json)"
-        ],
-        [
-          "[`docs/Network.md`](Network.md)",
-          "[JSON](Network.agent.json)"
-        ],
-        [
-          "[`docs/SourceLayout.md`](SourceLayout.md)",
-          "[JSON](SourceLayout.agent.json)"
-        ],
-        [
-          "[`docs/Windows.md`](Windows.md)",
-          "[JSON](Windows.agent.json)"
-        ],
-        [
-          "[`docs/WindowsBuildAndRun.md`](WindowsBuildAndRun.md)",
-          "[JSON](WindowsBuildAndRun.agent.json)"
-        ],
-        [
-          "[`docs/WindowsShutdown.md`](WindowsShutdown.md)",
-          "[JSON](WindowsShutdown.agent.json)"
-        ],
-        [
-          "[`docs/documentation-structure.md`](documentation-structure.md)",
-          "[JSON](documentation-structure.agent.json)"
-        ]
+      "end_line": 20,
+      "raw": "- Document: [`AGENT.md`](../AGENT.md); Agent JSON: [JSON](Entrypoints/AGENT.agent.json)\n- Document: [`README.md`](../README.md); Agent JSON: [JSON](Entrypoints/README.agent.json)\n- Document: [`docs/BuildLayout.md`](BuildLayout.md); Agent JSON: [JSON](BuildLayout.agent.json)\n- Document: [`docs/FILE_PROVIDER.md`](FILE_PROVIDER.md); Agent JSON: [JSON](FILE_PROVIDER.agent.json)\n- Document: [`docs/FileTransfer.md`](FileTransfer.md); Agent JSON: [JSON](FileTransfer.agent.json)\n- Document: [`docs/HostingPolicy.md`](HostingPolicy.md); Agent JSON: [JSON](HostingPolicy.agent.json)\n- Document: [`docs/HttpServer.md`](HttpServer.md); Agent JSON: [JSON](HttpServer.agent.json)\n- Document: [`docs/Network.md`](Network.md); Agent JSON: [JSON](Network.agent.json)\n- Document: [`docs/SourceLayout.md`](SourceLayout.md); Agent JSON: [JSON](SourceLayout.agent.json)\n- Document: [`docs/Windows.md`](Windows.md); Agent JSON: [JSON](Windows.agent.json)\n- Document: [`docs/WindowsBuildAndRun.md`](WindowsBuildAndRun.md); Agent JSON: [JSON](WindowsBuildAndRun.agent.json)\n- Document: [`docs/WindowsShutdown.md`](WindowsShutdown.md); Agent JSON: [JSON](WindowsShutdown.agent.json)\n- Document: [`docs/documentation-structure.md`](documentation-structure.md); Agent JSON: [JSON](documentation-structure.agent.json)\n",
+      "kind": "list",
+      "items": [
+        {
+          "marker": "-",
+          "text": "Document: [`AGENT.md`](../AGENT.md); Agent JSON: [JSON](Entrypoints/AGENT.agent.json)",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "Document: [`README.md`](../README.md); Agent JSON: [JSON](Entrypoints/README.agent.json)",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "Document: [`docs/BuildLayout.md`](BuildLayout.md); Agent JSON: [JSON](BuildLayout.agent.json)",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "Document: [`docs/FILE_PROVIDER.md`](FILE_PROVIDER.md); Agent JSON: [JSON](FILE_PROVIDER.agent.json)",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "Document: [`docs/FileTransfer.md`](FileTransfer.md); Agent JSON: [JSON](FileTransfer.agent.json)",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "Document: [`docs/HostingPolicy.md`](HostingPolicy.md); Agent JSON: [JSON](HostingPolicy.agent.json)",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "Document: [`docs/HttpServer.md`](HttpServer.md); Agent JSON: [JSON](HttpServer.agent.json)",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "Document: [`docs/Network.md`](Network.md); Agent JSON: [JSON](Network.agent.json)",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "Document: [`docs/SourceLayout.md`](SourceLayout.md); Agent JSON: [JSON](SourceLayout.agent.json)",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "Document: [`docs/Windows.md`](Windows.md); Agent JSON: [JSON](Windows.agent.json)",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "Document: [`docs/WindowsBuildAndRun.md`](WindowsBuildAndRun.md); Agent JSON: [JSON](WindowsBuildAndRun.agent.json)",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "Document: [`docs/WindowsShutdown.md`](WindowsShutdown.md); Agent JSON: [JSON](WindowsShutdown.agent.json)",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "Document: [`docs/documentation-structure.md`](documentation-structure.md); Agent JSON: [JSON](documentation-structure.agent.json)",
+          "checked": null
+        }
       ]
     },
     {
       "id": "b000009",
       "kind": "html",
-      "start_line": 22,
-      "end_line": 22,
+      "start_line": 21,
+      "end_line": 21,
       "raw": "<!-- workspace-docs:document-map:end -->\n"
     }
   ],
@@ -171,233 +184,189 @@
         "label": "`AGENT.md`",
         "target": "../AGENT.md",
         "kind": "relative",
-        "line": 10
+        "line": 8
       },
       {
         "block_id": "b000008",
         "label": "JSON",
-        "target": "entrypoints/AGENT.agent.json",
+        "target": "Entrypoints/AGENT.agent.json",
         "kind": "relative",
-        "line": 10
+        "line": 8
       },
       {
         "block_id": "b000008",
         "label": "`README.md`",
         "target": "../README.md",
         "kind": "relative",
-        "line": 11
+        "line": 9
       },
       {
         "block_id": "b000008",
         "label": "JSON",
-        "target": "entrypoints/README.agent.json",
+        "target": "Entrypoints/README.agent.json",
         "kind": "relative",
-        "line": 11
+        "line": 9
       },
       {
         "block_id": "b000008",
         "label": "`docs/BuildLayout.md`",
         "target": "BuildLayout.md",
         "kind": "relative",
-        "line": 12
+        "line": 10
       },
       {
         "block_id": "b000008",
         "label": "JSON",
         "target": "BuildLayout.agent.json",
         "kind": "relative",
-        "line": 12
+        "line": 10
       },
       {
         "block_id": "b000008",
         "label": "`docs/FILE_PROVIDER.md`",
         "target": "FILE_PROVIDER.md",
         "kind": "relative",
-        "line": 13
+        "line": 11
       },
       {
         "block_id": "b000008",
         "label": "JSON",
         "target": "FILE_PROVIDER.agent.json",
         "kind": "relative",
-        "line": 13
+        "line": 11
       },
       {
         "block_id": "b000008",
         "label": "`docs/FileTransfer.md`",
         "target": "FileTransfer.md",
         "kind": "relative",
-        "line": 14
+        "line": 12
       },
       {
         "block_id": "b000008",
         "label": "JSON",
         "target": "FileTransfer.agent.json",
         "kind": "relative",
-        "line": 14
+        "line": 12
+      },
+      {
+        "block_id": "b000008",
+        "label": "`docs/HostingPolicy.md`",
+        "target": "HostingPolicy.md",
+        "kind": "relative",
+        "line": 13
+      },
+      {
+        "block_id": "b000008",
+        "label": "JSON",
+        "target": "HostingPolicy.agent.json",
+        "kind": "relative",
+        "line": 13
       },
       {
         "block_id": "b000008",
         "label": "`docs/HttpServer.md`",
         "target": "HttpServer.md",
         "kind": "relative",
-        "line": 15
+        "line": 14
       },
       {
         "block_id": "b000008",
         "label": "JSON",
         "target": "HttpServer.agent.json",
         "kind": "relative",
-        "line": 15
+        "line": 14
       },
       {
         "block_id": "b000008",
         "label": "`docs/Network.md`",
         "target": "Network.md",
         "kind": "relative",
-        "line": 16
+        "line": 15
       },
       {
         "block_id": "b000008",
         "label": "JSON",
         "target": "Network.agent.json",
         "kind": "relative",
-        "line": 16
+        "line": 15
       },
       {
         "block_id": "b000008",
         "label": "`docs/SourceLayout.md`",
         "target": "SourceLayout.md",
         "kind": "relative",
-        "line": 17
+        "line": 16
       },
       {
         "block_id": "b000008",
         "label": "JSON",
         "target": "SourceLayout.agent.json",
         "kind": "relative",
-        "line": 17
+        "line": 16
       },
       {
         "block_id": "b000008",
         "label": "`docs/Windows.md`",
         "target": "Windows.md",
         "kind": "relative",
-        "line": 18
+        "line": 17
       },
       {
         "block_id": "b000008",
         "label": "JSON",
         "target": "Windows.agent.json",
         "kind": "relative",
-        "line": 18
+        "line": 17
       },
       {
         "block_id": "b000008",
         "label": "`docs/WindowsBuildAndRun.md`",
         "target": "WindowsBuildAndRun.md",
         "kind": "relative",
-        "line": 19
+        "line": 18
       },
       {
         "block_id": "b000008",
         "label": "JSON",
         "target": "WindowsBuildAndRun.agent.json",
         "kind": "relative",
-        "line": 19
+        "line": 18
       },
       {
         "block_id": "b000008",
         "label": "`docs/WindowsShutdown.md`",
         "target": "WindowsShutdown.md",
         "kind": "relative",
-        "line": 20
+        "line": 19
       },
       {
         "block_id": "b000008",
         "label": "JSON",
         "target": "WindowsShutdown.agent.json",
         "kind": "relative",
-        "line": 20
+        "line": 19
       },
       {
         "block_id": "b000008",
         "label": "`docs/documentation-structure.md`",
         "target": "documentation-structure.md",
         "kind": "relative",
-        "line": 21
+        "line": 20
       },
       {
         "block_id": "b000008",
         "label": "JSON",
         "target": "documentation-structure.agent.json",
         "kind": "relative",
-        "line": 21
+        "line": 20
       }
     ],
-    "tables": [
-      {
-        "block_id": "b000008",
-        "columns": [
-          "Document",
-          "Agent JSON"
-        ],
-        "rows": [
-          [
-            "[`AGENT.md`](../AGENT.md)",
-            "[JSON](entrypoints/AGENT.agent.json)"
-          ],
-          [
-            "[`README.md`](../README.md)",
-            "[JSON](entrypoints/README.agent.json)"
-          ],
-          [
-            "[`docs/BuildLayout.md`](BuildLayout.md)",
-            "[JSON](BuildLayout.agent.json)"
-          ],
-          [
-            "[`docs/FILE_PROVIDER.md`](FILE_PROVIDER.md)",
-            "[JSON](FILE_PROVIDER.agent.json)"
-          ],
-          [
-            "[`docs/FileTransfer.md`](FileTransfer.md)",
-            "[JSON](FileTransfer.agent.json)"
-          ],
-          [
-            "[`docs/HttpServer.md`](HttpServer.md)",
-            "[JSON](HttpServer.agent.json)"
-          ],
-          [
-            "[`docs/Network.md`](Network.md)",
-            "[JSON](Network.agent.json)"
-          ],
-          [
-            "[`docs/SourceLayout.md`](SourceLayout.md)",
-            "[JSON](SourceLayout.agent.json)"
-          ],
-          [
-            "[`docs/Windows.md`](Windows.md)",
-            "[JSON](Windows.agent.json)"
-          ],
-          [
-            "[`docs/WindowsBuildAndRun.md`](WindowsBuildAndRun.md)",
-            "[JSON](WindowsBuildAndRun.agent.json)"
-          ],
-          [
-            "[`docs/WindowsShutdown.md`](WindowsShutdown.md)",
-            "[JSON](WindowsShutdown.agent.json)"
-          ],
-          [
-            "[`docs/documentation-structure.md`](documentation-structure.md)",
-            "[JSON](documentation-structure.agent.json)"
-          ]
-        ]
-      }
-    ]
+    "tables": []
   },
   "provenance": {
     "generator": "workspace-docs",
-    "version": "1.0.0",
+    "version": "1.0.0+manual-projection",
     "profile": "lossless-blocks-v1",
     "derived": true
   }

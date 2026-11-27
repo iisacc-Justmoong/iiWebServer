@@ -144,6 +144,10 @@ set(_compat_public_headers
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Peers/LanPeer.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Transfer/Transfer.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Storage/StorageBridge.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Hosting/HostPolicy.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Hosting/HostPolicyC.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Hosting/VolumeProbe.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Hosting/VolumeProbeC.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Compatibility/iiWebServerExport.h"
 )
 foreach(_header IN LISTS _compat_public_headers)
@@ -154,7 +158,9 @@ endforeach()
 add_library(iiWebServer src/Compatibility/iiWebServer.h src/Compatibility/iiWebServer.cpp src/Peers/WebServer.h src/Compatibility/iiWebServerExport.h
     src/Transport/NetworkTransport.h src/Transport/NetworkTransport.cpp src/Transport/NetworkTypes.h src/Transport/RuntimePump.h src/Transport/RuntimePump.cpp
     src/Protocol/Protocol.h src/Protocol/BinaryFrame.h src/Peers/SessionAuthenticator.cpp src/Peers/SessionResponse.cpp src/Peers/SessionResponse.h src/Peers/RelayServer.cpp src/Peers/Peer.cpp src/FileSharing/FileShare.cpp src/Peers/PairingLink.cpp src/Peers/PairingLink.h src/Peers/LanPeer.cpp src/Peers/LanPeer.h
-    src/Transfer/Transfer.h src/Transfer/Transfer.cpp src/Storage/StorageBridge.h src/Storage/StorageBridge.cpp)
+    src/Transfer/Transfer.h src/Transfer/Transfer.cpp src/Storage/StorageBridge.h src/Storage/StorageBridge.cpp
+    src/Hosting/HostPolicy.h src/Hosting/HostPolicy.cpp src/Hosting/HostPolicyC.h src/Hosting/HostPolicyC.cpp
+    src/Hosting/VolumeProbe.h src/Hosting/VolumeProbe.cpp src/Hosting/VolumeProbeC.h src/Hosting/VolumeProbeC.cpp)
 set(_transfer_default ON)
 if(IOS OR ANDROID)
     set(_transfer_default OFF)
@@ -225,7 +231,7 @@ target_link_libraries(iiWebServer PRIVATE iiJson::iiJson)
 target_include_directories(iiWebServer PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
-    PRIVATE src/Compatibility src/Transport src/Protocol src/Peers src/FileSharing src/Transfer src/Storage
+    PRIVATE src/Compatibility src/Transport src/Protocol src/Peers src/FileSharing src/Transfer src/Storage src/Hosting
 )
 set_target_properties(iiWebServer PROPERTIES
     CXX_EXTENSIONS OFF
@@ -242,6 +248,25 @@ elseif(UNIX)
 endif()
 
 if(BUILD_TESTING)
+    add_executable(iiWebServerHostPolicyTests tests/host_policy.cpp)
+    target_link_libraries(iiWebServerHostPolicyTests PRIVATE iiWebServer::iiWebServer)
+    add_test(NAME iiWebServer.host_policy COMMAND iiWebServerHostPolicyTests)
+    add_executable(iiWebServerVolumeProbeTests tests/volume_probe.cpp)
+    target_link_libraries(iiWebServerVolumeProbeTests PRIVATE iiWebServer::iiWebServer)
+    web_resource_test(iiWebServer.volume_probe -- "$<TARGET_FILE:iiWebServerVolumeProbeTests>")
+    if(BUILD_SHARED_LIBS)
+        web_resource_test(iiWebServer.volume_probe_python -- "${CMAKE_COMMAND}" -E env
+            "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/src/Python" "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/volume_probe_python.py" "$<TARGET_FILE:iiWebServer>")
+    endif()
+    add_executable(iiWebServerHostPolicyFilesTests tests/host_policy_files.cpp)
+    target_link_libraries(iiWebServerHostPolicyFilesTests PRIVATE iiWebServer::iiWebServer)
+    web_resource_test(iiWebServer.host_policy_files -- "$<TARGET_FILE:iiWebServerHostPolicyFilesTests>")
+    if(BUILD_SHARED_LIBS)
+        add_test(NAME iiWebServer.host_policy_python COMMAND "${CMAKE_COMMAND}" -E env
+            "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/src/Python" "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/host_policy_python.py" "$<TARGET_FILE:iiWebServer>")
+    endif()
     add_executable(iiWebServerRuntimePumpTests tests/runtime_pump.cpp src/Transport/RuntimePump.cpp)
     target_link_libraries(iiWebServerRuntimePumpTests PRIVATE iiWebServer::iiWebServer Qt6::Core)
     add_test(NAME iiWebServer.runtime_pump COMMAND iiWebServerRuntimePumpTests)
@@ -413,7 +438,9 @@ install(TARGETS iiWebServer EXPORT iiWebServerTargets
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
 )
 install(FILES ${_compat_public_headers} DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
-install(FILES docs/Network.md docs/FileTransfer.md DESTINATION ${CMAKE_INSTALL_DATADIR}/iiWebServer/docs)
+install(DIRECTORY src/Python/ii_web_server DESTINATION ${CMAKE_INSTALL_DATADIR}/iiWebServer/python
+    FILES_MATCHING PATTERN "*.py" PATTERN "__pycache__" EXCLUDE)
+install(FILES docs/Network.md docs/FileTransfer.md docs/HostingPolicy.md docs/HostingPolicy.agent.json DESTINATION ${CMAKE_INSTALL_DATADIR}/iiWebServer/docs)
 install(FILES ThirdParty/Curl-LICENSE.txt ThirdParty/Rclone-LICENSE.txt
     ThirdParty/Pyftpdlib-LICENSE.txt ThirdParty/PyOpenSSL-LICENSE.txt
     DESTINATION ${CMAKE_INSTALL_DATADIR}/iiWebServer/licenses)
