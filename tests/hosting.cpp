@@ -47,6 +47,253 @@ QJsonObject reply(Peer &client, const QString &target, const QJsonObject &payloa
 
 class HostingTests : public QObject {
 public:
+    // A policy change made by a direct stop observer cancels the older start.
+    // Requiring binding again must still reject an account-only relay.
+    void bindingPolicyChangeSupersedesOlderPeerStart() {
+        RelayServer relay(accounts()); CTEST_CHECK(relay.listen(Address::loopback()));
+        Peer client; CTEST_CHECK(client.requireDeviceBinding(true));
+        auto config = options(relay.port(), "registered-client"); config.localEnabled = false; config.hostFiles = false;
+        bool armed = true, changed = false;
+        connect(&client, &Peer::stateChanged, this, [&] {
+            if (!armed) return;
+            armed = false; changed = client.requireDeviceBinding(false);
+        });
+        CTEST_CHECK(!client.start(config)); CTEST_CHECK(changed);
+        web_test::processFor(100); CTEST_CHECK(!client.isReady());
+        CTEST_CHECK(client.requireDeviceBinding(true)); CTEST_CHECK(client.start(config));
+        CTEST_WAIT_DEFAULT(!client.errorString().isEmpty());
+        CTEST_CHECK(!client.isReady()); CTEST_COMPARE(client.errorString(), "device_binding_required");
+    }
+
+    // Reasserting the same policy during stop is not a replacement request.
+    void unchangedBindingPolicyKeepsPeerStart() {
+        DeviceAuthenticator verify = [](const QByteArray &credential, DeviceAuthCompletion done) {
+            const auto device = credential == "fixture" ? QStringLiteral("registered-client") : QString();
+            done({{device.isEmpty() ? QString() : QStringLiteral("alice"), QDateTime::currentDateTimeUtc().addSecs(60)}, device});
+        };
+        RelayServer relay(verify, RelayServer::DeviceBound); CTEST_CHECK(relay.listen(Address::loopback()));
+        Peer client; CTEST_CHECK(client.requireDeviceBinding(true));
+        auto config = options(relay.port(), "registered-client", "fixture"); config.localEnabled = false; config.hostFiles = false;
+        bool armed = true, accepted = false;
+        connect(&client, &Peer::stateChanged, this, [&] {
+            if (!armed) return;
+            armed = false; accepted = client.requireDeviceBinding(true);
+        });
+        CTEST_CHECK(client.start(config)); CTEST_CHECK(accepted);
+        CTEST_WAIT_DEFAULT(client.isReady()); CTEST_COMPARE(client.accountId(), QString("alice"));
+    }
+
+    // A newer client selected by a synchronous stop observer must remain the
+    // one authenticated by the relay. No real account or network is involved.
+    void peerStartPreservesReentrantNewerClient() {
+        RelayServer relay(accounts()); CTEST_CHECK(relay.listen(Address::loopback()));
+        Peer host, client;
+        auto hostOptions = options(relay.port(), "host"); hostOptions.localEnabled = false;
+        CTEST_CHECK(host.start(hostOptions, [](const auto &peer, const auto &) { return QJsonObject{{"peer", peer}}; }));
+        CTEST_WAIT_DEFAULT(host.isReady());
+        auto oldOptions = options(relay.port(), "old-client"); oldOptions.localEnabled = false; oldOptions.hostFiles = false;
+        auto newOptions = oldOptions; newOptions.peerId = "new-client"; newOptions.name = "new-client";
+        bool armed = true, nestedStarted = false;
+        connect(&client, &Peer::stateChanged, this, [&] {
+            if (!armed) return;
+            armed = false; nestedStarted = client.start(newOptions);
+        });
+        CTEST_CHECK(!client.start(oldOptions)); CTEST_CHECK(nestedStarted);
+        CTEST_WAIT_DEFAULT(client.isReady()); CTEST_WAIT_COMPARE(client.peers().size(), 1);
+        CTEST_COMPARE(reply(client, "host", {}).value("peer").toString(), QString("new-client"));
+    }
+
+    // Pending request completion may itself start the next session. Cleanup of
+    // the older session must not clear the replacement's credential or handler.
+    void peerStopPreservesSessionStartedByCompletion() {
+        RelayServer relay(accounts()); CTEST_CHECK(relay.listen(Address::loopback()));
+        Peer host, client;
+        auto hostOptions = options(relay.port(), "host"); hostOptions.localEnabled = false;
+        CTEST_CHECK(host.start(hostOptions, [](const auto &peer, const auto &) { return QJsonObject{{"peer", peer}}; }));
+        auto oldOptions = options(relay.port(), "old-client"); oldOptions.localEnabled = false; oldOptions.hostFiles = false;
+        CTEST_CHECK(client.start(oldOptions)); CTEST_WAIT_DEFAULT(host.isReady() && client.isReady());
+        auto newOptions = oldOptions; newOptions.peerId = "new-client"; newOptions.name = "new-client";
+        bool nestedStarted = false;
+        const auto requestId = client.request("host", {});
+        connect(&client, &Peer::completed, this, [&](const QString &id, const QJsonObject &, const QString &) {
+            if (id == requestId) nestedStarted = client.start(newOptions);
+        });
+        client.stop(); CTEST_CHECK(nestedStarted);
+        CTEST_WAIT_DEFAULT(client.isReady()); CTEST_WAIT_COMPARE(client.peers().size(), 1);
+        CTEST_COMPARE(reply(client, "host", {}).value("peer").toString(), QString("new-client"));
+    }
+
+    // A direct observer may own and destroy the peer during a stop signal.
+    void peerStartAllowsDestructionDuringStop() {
+        auto *peer = new Peer; QPointer<Peer> alive(peer);
+        connect(peer, &Peer::stateChanged, this, [&] { if (peer) { auto *old = peer; peer = nullptr; delete old; } });
+        const auto config = options(1, "client");
+        CTEST_CHECK(!peer->start(config)); CTEST_CHECK(alive.isNull());
+    }
+
+    // Reopening while the old connection emits disconnected must keep a newer
+    // endpoint selected by that observer rather than install the older URL.
+    void socketReopenPreservesNewerEndpoint() {
+        WebSocketServer oldServer, newServer;
+        CTEST_CHECK(oldServer.listen(Address::loopback(), 0, {}));
+        CTEST_CHECK(newServer.listen(Address::loopback(), 0, {}));
+        const QUrl oldUrl(QString("ws://127.0.0.1:%1").arg(oldServer.serverPort()));
+        const QUrl newUrl(QString("ws://127.0.0.1:%1").arg(newServer.serverPort()));
+        WebSocket socket; web_test::SignalRecorder oldConnections(&oldServer, &WebSocketServer::newConnection);
+        web_test::SignalRecorder newConnections(&newServer, &WebSocketServer::newConnection);
+        socket.open(oldUrl); CTEST_WAIT_DEFAULT(socket.state() == ii::network::SocketState::connected);
+        CTEST_WAIT_COMPARE(oldConnections.size(), 1);
+        bool armed = true;
+        connect(&socket, &WebSocket::disconnected, this, [&] { if (armed) { armed = false; socket.open(newUrl); } });
+        socket.open(oldUrl);
+        CTEST_WAIT_DEFAULT(!armed && socket.state() == ii::network::SocketState::connected);
+        CTEST_WAIT_COMPARE(newConnections.size(), 1); CTEST_COMPARE(oldConnections.size(), 1);
+    }
+
+    // A close/abort request during the old disconnect cancels the outer open.
+    void socketReopenHonoursAbortDuringDisconnect() {
+        WebSocketServer server; CTEST_CHECK(server.listen(Address::loopback(), 0, {}));
+        const QUrl url(QString("ws://127.0.0.1:%1").arg(server.serverPort()));
+        WebSocket socket; web_test::SignalRecorder connections(&server, &WebSocketServer::newConnection);
+        socket.open(url); CTEST_WAIT_DEFAULT(socket.state() == ii::network::SocketState::connected);
+        CTEST_WAIT_COMPARE(connections.size(), 1);
+        bool armed = true;
+        connect(&socket, &WebSocket::disconnected, this, [&] { if (armed) { armed = false; socket.abort(); } });
+        socket.open(url); web_test::processFor(100);
+        CTEST_CHECK(!armed); CTEST_COMPARE(socket.state(), ii::network::SocketState::closed);
+        CTEST_COMPARE(connections.size(), 1);
+    }
+
+    // A failed connection may be replaced in the error observer. Its retired
+    // disconnected event must not be delivered as the new socket's event.
+    void socketErrorDoesNotDisconnectReplacement() {
+        WebSocketServer server; CTEST_CHECK(server.listen(Address::loopback(), 0, {}));
+        const QUrl url(QString("ws://127.0.0.1:%1").arg(server.serverPort()));
+        WebSocket socket; bool armed = true; int retiredDisconnects = 0;
+        connect(&socket, &WebSocket::errorOccurred, this, [&] { if (armed) { armed = false; socket.open(url); } });
+        connect(&socket, &WebSocket::disconnected, this, [&] { if (!armed) ++retiredDisconnects; });
+        socket.open(QUrl("invalid://fixture"));
+        CTEST_WAIT_DEFAULT(!armed && socket.state() == ii::network::SocketState::connected);
+        CTEST_COMPARE(retiredDisconnects, 0);
+    }
+
+    // A verified device may have independent, non-host application sessions.
+    // Their responses remain tied to sockets; host identity stays exclusive.
+    void deviceBoundRelayKeepsConcurrentClientSessionsIndependent() {
+        DeviceAuthenticator auth = [](const QByteArray &credential, DeviceAuthCompletion done) {
+            const QString device = credential == "host-token" ? "registered-host"
+                : credential == "client-token" ? "registered-client"
+                : credential == "other-token" ? "other-device" : QString();
+            done({{device.isEmpty() ? QString() : QStringLiteral("alice"), QDateTime::currentDateTimeUtc().addSecs(60)}, device});
+        };
+        RelayServer relay(auth, RelayServer::DeviceBound); CTEST_CHECK(relay.listen(Address::loopback()));
+        Peer host, first, second;
+        CTEST_CHECK(host.requireDeviceBinding(true)); CTEST_CHECK(first.requireDeviceBinding(true));
+        CTEST_CHECK(second.requireDeviceBinding(true));
+        auto hostOptions = options(relay.port(), "registered-host", "host-token"); hostOptions.localEnabled = false;
+        auto clientOptions = options(relay.port(), "registered-client", "client-token");
+        clientOptions.localEnabled = false; clientOptions.hostFiles = false;
+        CTEST_CHECK(host.start(hostOptions, [](const auto &peer, const auto &payload) {
+            return QJsonObject{{"ok", true}, {"peer", peer}, {"value", payload.value("value")}};
+        }));
+        CTEST_WAIT_DEFAULT(host.isReady());
+        CTEST_CHECK(first.start(clientOptions)); CTEST_WAIT_DEFAULT(first.isReady());
+        CTEST_CHECK(second.start(clientOptions));
+        CTEST_WAIT_VERIFY(second.isReady() || !second.errorString().isEmpty(), 5000);
+        CTEST_CHECK_MESSAGE(second.isReady(), qPrintable(second.errorString()));
+        CTEST_WAIT_COMPARE(first.peers().size(), 1); CTEST_WAIT_COMPARE(second.peers().size(), 1);
+
+        web_test::SignalRecorder firstReplies(&first, &Peer::completed), secondReplies(&second, &Peer::completed);
+        const auto firstId = first.request("registered-host", {{"value", "first"}});
+        const auto secondId = second.request("registered-host", {{"value", "second"}});
+        CTEST_CHECK(!firstId.isEmpty() && !secondId.isEmpty());
+        CTEST_WAIT_DEFAULT(firstReplies.size() == 1 && secondReplies.size() == 1);
+        CTEST_COMPARE(firstReplies[0][0].toString(), firstId);
+        CTEST_COMPARE(secondReplies[0][0].toString(), secondId);
+        CTEST_COMPARE(firstReplies[0][1].toJsonObject().value("value").toString(), "first");
+        CTEST_COMPARE(secondReplies[0][1].toJsonObject().value("value").toString(), "second");
+        CTEST_COMPARE(firstReplies[0][1].toJsonObject().value("peer").toString(), "registered-client");
+        CTEST_COMPARE(secondReplies[0][1].toJsonObject().value("peer").toString(), "registered-client");
+        first.stop();
+        CTEST_CHECK(second.isReady());
+        CTEST_COMPARE(reply(second, "registered-host", {{"value", "after-stop"}}).value("value").toString(), "after-stop");
+
+        // Neither another verified device nor a host role may reuse this ID.
+        Peer wrongDevice; auto wrong = clientOptions; wrong.credential = "other-token";
+        CTEST_CHECK(wrongDevice.start(wrong)); CTEST_WAIT_DEFAULT(!wrongDevice.errorString().isEmpty());
+        CTEST_CHECK(!wrongDevice.isReady());
+        Peer promoted; auto hostConflict = clientOptions; hostConflict.hostFiles = true;
+        CTEST_CHECK(promoted.start(hostConflict)); CTEST_WAIT_DEFAULT(!promoted.errorString().isEmpty());
+        CTEST_CHECK(!promoted.isReady());
+        Peer duplicateHost; auto duplicate = hostOptions;
+        CTEST_CHECK(duplicateHost.start(duplicate)); CTEST_WAIT_DEFAULT(!duplicateHost.errorString().isEmpty());
+        CTEST_CHECK(!duplicateHost.isReady());
+    }
+
+    // Account-only relays retain their existing exclusive peer registration.
+    void accountOnlyRelayStillRejectsDuplicateClients() {
+        RelayServer relay(accounts()); CTEST_CHECK(relay.listen(Address::loopback()));
+        Peer first, second; auto config = options(relay.port(), "same-client");
+        config.localEnabled = false; config.hostFiles = false;
+        CTEST_CHECK(first.start(config)); CTEST_WAIT_DEFAULT(first.isReady());
+        CTEST_CHECK(second.start(config)); CTEST_WAIT_DEFAULT(!second.errorString().isEmpty());
+        CTEST_CHECK(!second.isReady()); CTEST_COMPARE(second.errorString(), "duplicate_peer");
+    }
+
+    // In device-bound mode a valid account session must not register a
+    // different device's id, even if that device belongs to the same account.
+    void relayRejectsAnImpersonatedAccountDevice() {
+        DeviceAuthenticator auth = [](const QByteArray &credential, DeviceAuthCompletion done) {
+            const QString device = credential == "host-token" ? "registered-host"
+                : credential == "client-token" ? "registered-client" : QString();
+            done({{device.isEmpty() ? QString() : QStringLiteral("alice"), QDateTime::currentDateTimeUtc().addSecs(60)}, device});
+        };
+        RelayServer relay(auth, RelayServer::DeviceBound); CTEST_CHECK(relay.listen(Address::loopback()));
+        Peer attacker; auto bad = options(relay.port(), "registered-host", "client-token"); bad.localEnabled = false;
+        CTEST_CHECK(attacker.start(bad)); CTEST_WAIT_DEFAULT(!attacker.errorString().isEmpty());
+        CTEST_CHECK(!attacker.isReady()); attacker.stop();
+        Peer host, client;
+        CTEST_CHECK(host.requireDeviceBinding(true)); CTEST_CHECK(client.requireDeviceBinding(true));
+        auto hostOptions = options(relay.port(), "registered-host", "host-token"); hostOptions.localEnabled = false;
+        auto clientOptions = options(relay.port(), "registered-client", "client-token");
+        clientOptions.localEnabled = false; clientOptions.hostFiles = false;
+        CTEST_CHECK(host.start(hostOptions, [](const auto &, const auto &) { return QJsonObject{{"ok", true}}; }));
+        CTEST_CHECK(client.start(clientOptions));
+        CTEST_WAIT_DEFAULT(host.isReady() && client.isReady()); CTEST_WAIT_COMPARE(client.peers().size(), 1);
+        CTEST_CHECK(reply(client, "registered-host", {}).value("ok").toBool());
+    }
+    // Account-only relays must not be accepted as the managed, device-bound
+    // service even though they authenticate the correct account subject.
+    void managedClientRejectsAnAccountOnlyRelay() {
+        RelayServer relay(accounts()); CTEST_CHECK(relay.listen(Address::loopback()));
+        Peer client; CTEST_CHECK(client.requireDeviceBinding(true));
+        auto config = options(relay.port(), "client"); config.localEnabled = false; config.hostFiles = false;
+        CTEST_CHECK(client.start(config)); CTEST_WAIT_DEFAULT(!client.errorString().isEmpty());
+        CTEST_CHECK(!client.isReady()); CTEST_COMPARE(client.errorString(), "device_binding_required");
+    }
+    // Account verification can fail during an outage even when the same
+    // device session becomes valid again. No request is authorized while the
+    // verifier refuses it; the managed peer must recover without a new URL or
+    // another call to start. The fixture owns both peers and the loopback relay.
+    void managedPeerRecoversWhenAccountVerificationReturns() {
+        bool available = false; int attempts = 0;
+        DeviceAuthenticator verify = [&](const QByteArray &credential, DeviceAuthCompletion done) {
+            ++attempts;
+            if (!available || credential != "client-token") { done({}); return; }
+            done({{"alice", QDateTime::currentDateTimeUtc().addSecs(60)}, "registered-client"});
+        };
+        RelayServer relay(verify, RelayServer::DeviceBound); CTEST_CHECK(relay.listen(Address::loopback()));
+        Peer client; CTEST_CHECK(client.requireDeviceBinding(true));
+        auto config = options(relay.port(), "registered-client", "client-token");
+        config.localEnabled = false; config.hostFiles = false;
+        CTEST_CHECK(client.start(config));
+        CTEST_WAIT_DEFAULT(!client.errorString().isEmpty()); CTEST_CHECK(!client.isReady());
+        web_test::processFor(1300); CTEST_CHECK(!client.isReady());
+        available = true;
+        CTEST_WAIT_VERIFY(client.isReady(), 7000);
+        CTEST_CHECK(attempts >= 2); CTEST_COMPARE(client.accountId(), "alice");
+        CTEST_CHECK(client.errorString().isEmpty());
+    }
     void peerIdleDeadlineRetiresAfterRequest() {
         RelayServer relay(accounts()); CTEST_CHECK(relay.listen(Address::loopback()));
         Peer peer; auto config = options(relay.port(), "idle-peer"); config.localEnabled = false;
@@ -160,6 +407,79 @@ public:
             CTEST_COMPARE(reply(client, "host", {}, &route).value("data").toString(), "remote");
             CTEST_COMPARE(route, "remote");
         }
+    }
+    // An internet transfer may take longer than the legacy relay's fixed
+    // fifteen-second route lifetime. The peer's explicit deadline must remain
+    // authoritative while the server bounds its own retained route.
+    void relayHonoursLongerPeerDeadline() {
+        RelayServer relay(accounts()); CTEST_CHECK(relay.listen(Address::loopback()));
+        Peer host, client;
+        auto hostOptions = options(relay.port(), "slow-host"); hostOptions.localEnabled = false;
+        auto clientOptions = options(relay.port(), "slow-client");
+        clientOptions.localEnabled = false; clientOptions.hostFiles = false; clientOptions.requestTimeoutMs = 22000;
+        int calls = 0;
+        CTEST_CHECK(host.start(hostOptions, [&](const auto &, const auto &) {
+            ++calls; web_test::processFor(16500);
+            return QJsonObject{{"ok", true}, {"value", "delayed"}};
+        }));
+        CTEST_CHECK(client.start(clientOptions));
+        CTEST_WAIT_DEFAULT(host.isReady() && client.isReady()); CTEST_WAIT_COMPARE(client.peers().size(), 1);
+        web_test::SignalRecorder completed(&client, &Peer::completed);
+        const auto id = client.request("slow-host", {});
+        CTEST_WAIT_VERIFY(!completed.isEmpty(), 26000);
+        CTEST_COMPARE(completed.size(), 1); CTEST_COMPARE(completed[0][0].toString(), id);
+        CTEST_CHECK(completed[0][1].toJsonObject().value("ok").toBool());
+        CTEST_COMPARE(completed[0][1].toJsonObject().value("value").toString(), QString("delayed"));
+        CTEST_COMPARE(completed[0][2].toString(), QString("remote")); CTEST_COMPARE(calls, 1);
+    }
+    // Older senders omit the new lifetime; malformed or unbounded values must
+    // be rejected before a request is delivered to the host.
+    void relayValidatesRequestedDeadline() {
+        RelayServer relay(accounts()); CTEST_CHECK(relay.listen(Address::loopback()));
+        auto *deadline = relay.findChild<QTimer *>(QStringLiteral("RelayServer.deadline"), Qt::FindDirectChildrenOnly);
+        CTEST_CHECK(deadline);
+        Peer host; auto hostOptions = options(relay.port(), "timeout-host"); hostOptions.localEnabled = false;
+        int calls = 0; int observed = -1;
+        CTEST_CHECK(host.start(hostOptions, [&](const auto &, const auto &) {
+            ++calls; web_test::processFor(50); observed = deadline->remainingTime();
+            return QJsonObject{{"ok", true}};
+        }));
+        CTEST_WAIT_DEFAULT(host.isReady());
+        int sequence = 0;
+        const auto attempt = [&](const QJsonValue &lifetime, bool present, bool accepted) {
+            WebSocket client; bool connected = false, registered = false, responseSeen = false;
+            QJsonObject response;
+            const auto send = [&](const QJsonObject &message) {
+                client.sendTextMessage(QString::fromUtf8(QJsonDocument(message).toJson(QJsonDocument::Compact)));
+            };
+            connect(&client, &WebSocket::connected, &client, [&] {
+                connected = true; send({{"type", "auth"}, {"credential", "alice"}});
+            });
+            connect(&client, &WebSocket::textMessageReceived, &client, [&](const QString &text) {
+                const auto message = QJsonDocument::fromJson(text.toUtf8()).object();
+                if (message.value("type") == "authenticated")
+                    send({{"type", "register"}, {"peerId", QString("raw-%1").arg(++sequence)},
+                          {"service", "files"}, {"host", false}});
+                else if (message.value("type") == "registered" && !registered) {
+                    registered = true;
+                    QJsonObject request{{"type", "request"}, {"id", "case"}, {"peerId", "timeout-host"}, {"payload", QJsonObject{}}};
+                    if (present) request.insert("timeoutMs", lifetime);
+                    send(request);
+                } else if (message.value("type") == "response") {
+                    response = message.value("result").toObject(); responseSeen = true;
+                }
+            });
+            client.open(QUrl(QString("ws://127.0.0.1:%1").arg(relay.port())));
+            CTEST_WAIT_VERIFY(responseSeen || (connected && registered && client.state() == ii::network::SocketState::closed), 5000);
+            if (accepted) CTEST_CHECK(responseSeen && response.value("ok").toBool());
+            else CTEST_CHECK(!responseSeen && client.state() == ii::network::SocketState::closed);
+        };
+        attempt({}, false, true); CTEST_CHECK(observed > 12000 && observed <= 15000);
+        attempt(2000, true, true); CTEST_CHECK(observed > 1000 && observed <= 2000);
+        for (const QJsonValue &value : {QJsonValue(0), QJsonValue(-1), QJsonValue(120001), QJsonValue(1.5),
+                                       QJsonValue("2000"), QJsonValue(QJsonValue::Null), QJsonValue(true)})
+            attempt(value, true, false);
+        CTEST_COMPARE(calls, 2);
     }
     void rejectsCredentialsAndUnsafeTransport() {
         RelayServer relay(accounts()); CTEST_CHECK(relay.listen(Address::loopback()));
@@ -290,6 +610,34 @@ public:
         CTEST_WAIT_COMPARE(verified.size(), 4);
         CTEST_CHECK(verified[3].accountId.isEmpty());
     }
+    void deviceSessionVerifierUsesOnlyTheAuthorityResponse() {
+        TestTcpServer http; CTEST_CHECK(http.listen(Address::loopback()));
+        QList<QByteArray> seen;
+        connect(&http, &TestTcpServer::newConnection, &http, [&] {
+            auto *socket = http.nextPendingConnection();
+            connect(socket, &TestTcpSocket::readyRead, socket, [&, socket] {
+                const auto bytes = socket->readAll(); if (!bytes.contains("\r\n\r\n")) return;
+                seen.append(bytes);
+                const QByteArray body = bytes.toLower().contains("cookie: valid")
+                    ? R"({"data":{"appSession":{"account":{"sub":"verified"},"device":{"id":"registered-device"}}}})"
+                    : R"({"data":{"appSession":{"account":{"sub":"verified"},"device":null}}})";
+                socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "
+                    + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                socket->disconnectFromHost();
+            });
+            connect(socket, &TestTcpSocket::disconnected, socket, &QObject::deleteLater);
+        });
+        SessionAuthenticator auth(QUrl(QString("http://127.0.0.1:%1/Account/GraphQL").arg(http.serverPort())));
+        QList<DevicePrincipal> verified;
+        auth.authenticateDevice("valid", [&](DevicePrincipal p) { verified.append(p); });
+        CTEST_WAIT_COMPARE(verified.size(), 1);
+        CTEST_COMPARE(verified[0].account.accountId, "verified"); CTEST_COMPARE(verified[0].deviceId, "registered-device");
+        const auto query = QJsonDocument::fromJson(seen[0].mid(seen[0].indexOf("\r\n\r\n") + 4)).object().value("query").toString();
+        CTEST_CHECK(query.contains("appSession(input: {intent: relay})"));
+        auth.authenticateDevice("invalid", [&](DevicePrincipal p) { verified.append(p); });
+        CTEST_WAIT_COMPARE(verified.size(), 2);
+        CTEST_CHECK(verified[1].account.accountId.isEmpty()); CTEST_CHECK(verified[1].deviceId.isEmpty());
+    }
     void tlsLocalPinAndRelayTrust() {
         TlsConfiguration tls;
         tls.policy.identity.certificate_chain_file = (testDirectory() + "/test-cert.pem").toStdString();
@@ -323,6 +671,31 @@ int main(int argc, char** argv)
     web_test::CTestRunner runner(offline ? std::string_view{} : selection);
     HostingTests tests;
     if (!offline)
+        runner.run("bindingPolicyChangeSupersedesOlderPeerStart", [&] { tests.bindingPolicyChangeSupersedesOlderPeerStart(); });
+    if (!offline)
+        runner.run("unchangedBindingPolicyKeepsPeerStart", [&] { tests.unchangedBindingPolicyKeepsPeerStart(); });
+    if (!offline)
+        runner.run("peerStartPreservesReentrantNewerClient", [&] { tests.peerStartPreservesReentrantNewerClient(); });
+    if (!offline)
+        runner.run("peerStopPreservesSessionStartedByCompletion", [&] { tests.peerStopPreservesSessionStartedByCompletion(); });
+    runner.run("peerStartAllowsDestructionDuringStop", [&] { tests.peerStartAllowsDestructionDuringStop(); });
+    if (!offline)
+        runner.run("socketReopenPreservesNewerEndpoint", [&] { tests.socketReopenPreservesNewerEndpoint(); });
+    if (!offline)
+        runner.run("socketReopenHonoursAbortDuringDisconnect", [&] { tests.socketReopenHonoursAbortDuringDisconnect(); });
+    if (!offline)
+        runner.run("socketErrorDoesNotDisconnectReplacement", [&] { tests.socketErrorDoesNotDisconnectReplacement(); });
+    if (!offline)
+        runner.run("deviceBoundRelayKeepsConcurrentClientSessionsIndependent", [&] { tests.deviceBoundRelayKeepsConcurrentClientSessionsIndependent(); });
+    if (!offline)
+        runner.run("accountOnlyRelayStillRejectsDuplicateClients", [&] { tests.accountOnlyRelayStillRejectsDuplicateClients(); });
+    if (!offline)
+        runner.run("relayRejectsAnImpersonatedAccountDevice", [&] { tests.relayRejectsAnImpersonatedAccountDevice(); });
+    if (!offline)
+        runner.run("managedClientRejectsAnAccountOnlyRelay", [&] { tests.managedClientRejectsAnAccountOnlyRelay(); });
+    if (!offline)
+        runner.run("managedPeerRecoversWhenAccountVerificationReturns", [&] { tests.managedPeerRecoversWhenAccountVerificationReturns(); });
+    if (!offline)
         runner.run("peerIdleDeadlineRetiresAfterRequest", [&] { tests.peerIdleDeadlineRetiresAfterRequest(); });
     if (!offline)
         runner.run("peerMayBeDestroyedByCompletion", [&] { tests.peerMayBeDestroyedByCompletion(); });
@@ -340,6 +713,10 @@ int main(int argc, char** argv)
         runner.run("localFirstAndSameAccountOnly", [&] { tests.localFirstAndSameAccountOnly(); });
     if (!offline)
         runner.run("remoteRelayAndUnreachableLanFallback", [&] { tests.remoteRelayAndUnreachableLanFallback(); });
+    if (!offline && selection == "relayHonoursLongerPeerDeadline")
+        runner.run("relayHonoursLongerPeerDeadline", [&] { tests.relayHonoursLongerPeerDeadline(); });
+    if (!offline && selection == "relayValidatesRequestedDeadline")
+        runner.run("relayValidatesRequestedDeadline", [&] { tests.relayValidatesRequestedDeadline(); });
     if (!offline)
         runner.run("rejectsCredentialsAndUnsafeTransport", [&] { tests.rejectsCredentialsAndUnsafeTransport(); });
     if (!offline)
@@ -349,6 +726,8 @@ int main(int argc, char** argv)
     runner.run("filesAreBoundedAndConfined", [&] { tests.filesAreBoundedAndConfined(); });
     if (!offline)
         runner.run("sessionVerifierIsolatesCookiesAndRejectsRedirect", [&] { tests.sessionVerifierIsolatesCookiesAndRejectsRedirect(); });
+    if (!offline)
+        runner.run("deviceSessionVerifierUsesOnlyTheAuthorityResponse", [&] { tests.deviceSessionVerifierUsesOnlyTheAuthorityResponse(); });
     if (!offline)
         runner.run("tlsLocalPinAndRelayTrust", [&] { tests.tlsLocalPinAndRelayTrust(); });
     return runner.result();

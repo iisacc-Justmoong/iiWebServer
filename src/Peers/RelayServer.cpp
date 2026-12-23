@@ -15,7 +15,7 @@ class RelayServer::Private {
 public:
     struct Session {
         Principal principal;
-        QString id, service, name;
+        QString id, service, name, verifiedDevice;
         QJsonObject descriptor;
         bool authenticating = false, closing = false;
         QDateTime connected = QDateTime::currentDateTimeUtc();
@@ -27,6 +27,7 @@ public:
     struct Pair { QPointer<WebSocket> host, client; QString hostRequest, clientRequest; QDateTime expires; };
     RelayServer *q;
     Authenticator auth;
+    DeviceAuthenticator deviceAuth;
     std::unique_ptr<WebSocketServer> server;
     QHash<WebSocket *, Session> sessions;
     QHash<QString, Route> routes;
@@ -205,32 +206,50 @@ public:
         if (type == "auth") {
             auto &session = sessions[s];
             const auto credential = m.value("credential").toString().toUtf8();
-            if (session.authenticating || credential.isEmpty() || credential.size() > 16384 || !auth) { s->close(); return; }
+            if (session.authenticating || credential.isEmpty() || credential.size() > 16384 || (!auth && !deviceAuth)) { s->close(); return; }
             session.authenticating = true;
             const QPointer<RelayServer> owner(q); const QPointer<WebSocket> socket(s);
-            auth(credential, [this, owner, socket](Principal p) {
+            const auto complete = [this, owner, socket](Principal p, const QString &device) {
                 if (!owner || !socket || !sessions.contains(socket)) return;
                 auto &state = sessions[socket]; state.authenticating = false;
-                if (!live(p) || (!state.principal.accountId.isEmpty() && p.accountId != state.principal.accountId)) {
+                if (!live(p) || (!state.principal.accountId.isEmpty() && p.accountId != state.principal.accountId)
+                    || (deviceAuth && (!identifier(device) || (!state.verifiedDevice.isEmpty() && state.verifiedDevice != device)
+                        || (!state.id.isEmpty() && state.id != device)))) {
                     cancelPairing(socket); if (!owner || !socket || !sessions.contains(socket)) return;
                     sessions[socket].principal = {}; sessions[socket].closing = true;
                     send(socket, {{"type", "error"}, {"error", "unauthenticated"}}); if (socket) socket->close(); if (owner) schedule(); return;
                 }
                 // Limit even custom verifiers to a one-minute revocation window.
                 p.expiresAt = qMin(p.expiresAt, QDateTime::currentDateTimeUtc().addSecs(60));
-                state.principal = p;
-                send(socket, {{"type", "authenticated"}, {"accountId", p.accountId}});
+                state.principal = p; state.verifiedDevice = device;
+                QJsonObject result{{"type", "authenticated"}, {"accountId", p.accountId}};
+                if (deviceAuth) { result.insert("deviceBound", true); result.insert("deviceId", device); }
+                send(socket, result);
                 if (owner) schedule();
-            }); return;
+            };
+            if (deviceAuth) deviceAuth(credential, [complete](DevicePrincipal result) { complete(result.account, result.deviceId); });
+            else auth(credential, [complete](Principal result) { complete(result, {}); });
+            return;
         }
         if (!active(s)) { s->close(1008, "Authentication required"); return; }
         if (type == "register") {
             const auto id = m.value("peerId").toString(), service = m.value("service").toString();
+            const bool wantsHost = m.value("host").toBool();
             if (!identifier(id) || !identifier(service) || m.value("name").toString().size() > 128
                 || QJsonDocument(m.value("metadata").toObject()).toJson().size() > 8192) { s->close(); return; }
+            if (deviceAuth && sessions[s].verifiedDevice != id) {
+                send(s, {{"type", "error"}, {"error", "peer_identity_mismatch"}}); s->close(); return;
+            }
             for (auto it = sessions.cbegin(); it != sessions.cend(); ++it)
                 if (it.key() != s && it->principal.accountId == sessions[s].principal.accountId && it->id == id && it->service == service) {
-                    send(s, {{"type", "error"}, {"error", "duplicate_peer"}}); s->close(); return;
+                    // A device-verified non-host has no directory entry and
+                    // replies are routed to its socket, so concurrent apps on
+                    // that device can share the authenticated device ID.
+                    // A host ID must remain unique, including on promotion;
+                    // account-only relays retain their existing exclusivity.
+                    if (!deviceAuth || wantsHost || !it->descriptor.isEmpty()) {
+                        send(s, {{"type", "error"}, {"error", "duplicate_peer"}}); s->close(); return;
+                    }
                 }
             auto &state = sessions[s];
             if ((!state.id.isEmpty() && state.id != id) || (!state.service.isEmpty() && state.service != service)) { s->close(); return; }
@@ -243,7 +262,7 @@ public:
                     && (url.scheme() == "ws" || QRegularExpression("\\A[a-f0-9]{64}\\z").match(fp).hasMatch())) urls.append(url.toString());
             }
             const bool wasHost = !state.descriptor.isEmpty();
-            state.descriptor = m.value("host").toBool() ? QJsonObject{{"peerId", id}, {"name", m.value("name")},
+            state.descriptor = wantsHost ? QJsonObject{{"peerId", id}, {"name", m.value("name")},
                 {"service", service}, {"metadata", m.value("metadata")}, {"localUrls", urls}, {"fingerprint", fp}} : QJsonObject();
             if (wasHost && state.descriptor.isEmpty()) cancelPairing(s);
             send(s, {{"type", "registered"}}); changed(); return;
@@ -265,12 +284,17 @@ public:
         if (type == "request") {
             const auto id = m.value("id").toString(); auto *host = target(s, m.value("peerId").toString());
             if (!identifier(id) || !m.value("payload").isObject()) { s->close(); return; }
+            const auto requested = m.value("timeoutMs");
+            const auto lifetime = requested.isUndefined() ? qint64(LegacyRelayRequestLifetimeMs) : requested.toInteger(-1);
+            if (lifetime < 1 || lifetime > MaximumRelayRequestLifetimeMs) {
+                s->close(1002, "Invalid request deadline"); return;
+            }
             int count = 0; for (const auto &r : routes) if (r.client == s) ++count;
             if (!host || count >= 32 || routes.size() >= 1024) {
                 send(s, {{"type", "response"}, {"id", id}, {"result", protocol::error(host ? "busy" : "host_unavailable")}}); return;
             }
             const auto route = uuid();
-            routes.insert(route, {s, host, id, QDateTime::currentDateTimeUtc().addSecs(15)});
+            routes.insert(route, {s, host, id, QDateTime::currentDateTimeUtc().addMSecs(lifetime)});
             send(host, {{"type", "request"}, {"id", route}, {"peerId", sessions[s].id}, {"payload", m.value("payload")}}); return;
         }
         if (type == "response") {
@@ -284,10 +308,12 @@ public:
     }
 };
 RelayServer::RelayServer(Authenticator auth, QObject *parent) : QObject(parent), d(std::make_unique<Private>(this, std::move(auth))) {}
+RelayServer::RelayServer(DeviceAuthenticator auth, DeviceBinding, QObject *parent)
+    : QObject(parent), d(std::make_unique<Private>(this, Authenticator{})) { d->deviceAuth = std::move(auth); }
 RelayServer::~RelayServer() { stop(); }
 bool RelayServer::listen(const Address &address, quint16 port, const TlsConfiguration &tls) {
     stop(); d->error.clear();
-    if (!d->auth) { d->error = "An account authenticator is required."; return false; }
+    if (!d->auth && !d->deviceAuth) { d->error = "An account authenticator is required."; return false; }
     d->server = listener(address, port, tls, d->error); if (!d->server) return false;
     d->running = true;
     connect(d->server.get(), &WebSocketServer::newConnection, this, [this] {

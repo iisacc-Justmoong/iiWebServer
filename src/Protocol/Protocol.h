@@ -9,6 +9,10 @@
 
 namespace iiWebServer::protocol {
 inline constexpr qint64 WireLimit = 1024 * 1024;
+// Legacy clients do not advertise a lifetime. New clients may request a
+// bounded remaining lifetime so slow network requests do not expire early.
+inline constexpr int LegacyRelayRequestLifetimeMs = 15000;
+inline constexpr int MaximumRelayRequestLifetimeMs = 120000;
 inline QJsonObject error(const QString &code) { return {{"ok", false}, {"error", code}}; }
 inline QString uuid() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
 inline bool identifier(const QString &s) {

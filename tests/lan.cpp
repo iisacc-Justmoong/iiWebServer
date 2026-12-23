@@ -6,6 +6,7 @@
 #include <NetworkTransport.h>
 #include <iiWebServer.h>
 #include <QFile>
+#include <QPointer>
 #include <QTemporaryDir>
 #include <QTimer>
 #include "../src/Protocol/BinaryFrame.h"
@@ -24,6 +25,62 @@ TlsConfiguration trustCertificate(const QString &fingerprint) {
 }
 class LanTests : public QObject {
 public:
+    // Reentering from the old host's stop notification selects the newer
+    // identity; the old start cannot install another listener afterwards.
+    void hostStartPreservesReentrantNewerHost() {
+        LanPeer host; bool armed = true, nestedStarted = false;
+        const auto handler = [](const auto &, const auto &) { return QJsonObject{{"ok", true}, {"entries", QJsonArray()}}; };
+        connect(&host, &LanPeer::changed, this, [&] {
+            if (!armed) return;
+            armed = false;
+            nestedStarted = host.startHost("new-host", "New", handler, {"127.0.0.1"}, Address::loopback());
+        });
+        CTEST_CHECK(!host.startHost("old-host", "Old", handler, {"127.0.0.1"}, Address::loopback()));
+        CTEST_CHECK(nestedStarted && host.hosting());
+        LanLink link; CTEST_CHECK(LanLink::decode(host.createOffer(), &link));
+        CTEST_COMPARE(link.hostId, QString("new-host"));
+    }
+
+    // Creating an offer in response to hosting is normal and must not cause
+    // the otherwise successful host start to be reported as superseded.
+    void offerDuringHostNotificationKeepsStartSuccessful() {
+        LanPeer host; bool offered = false; QString offer;
+        connect(&host, &LanPeer::changed, this, [&] {
+            if (offered || !host.hosting()) return;
+            offered = true; offer = host.createOffer();
+        });
+        CTEST_CHECK(host.startHost("host", "Host", [](const auto &, const auto &) {
+            return QJsonObject{{"ok", true}, {"entries", QJsonArray()}};
+        }, {"127.0.0.1"}, Address::loopback()));
+        LanLink link; CTEST_CHECK(LanLink::decode(offer, &link));
+        CTEST_COMPARE(link.hostId, QString("host")); CTEST_COMPARE(host.qrText(), offer);
+    }
+
+    // An observer can request a fresher offer during cancellation of the old
+    // one. The older create operation must neither replace nor return it.
+    void offerPreservesReentrantNewerOffer() {
+        LanPeer host;
+        CTEST_CHECK(host.startHost("host", "Host", [](const auto &, const auto &) {
+            return QJsonObject{{"ok", true}, {"entries", QJsonArray()}};
+        }, {"127.0.0.1"}, Address::loopback()));
+        bool armed = true; QString newer;
+        connect(&host, &LanPeer::changed, this, [&] {
+            if (!armed) return;
+            armed = false; newer = host.createOffer();
+        });
+        CTEST_CHECK(host.createOffer().isEmpty()); CTEST_CHECK(!newer.isEmpty());
+        CTEST_COMPARE(host.qrText(), newer);
+    }
+
+    // A direct observer may own and destroy the local peer during stop.
+    void hostStartAllowsDestructionDuringStop() {
+        auto *peer = new LanPeer; QPointer<LanPeer> alive(peer);
+        connect(peer, &LanPeer::changed, this, [&] { if (peer) { auto *old = peer; peer = nullptr; delete old; } });
+        CTEST_CHECK(!peer->startHost("host", "Host", [](const auto &, const auto &) { return QJsonObject{}; },
+                                    {"127.0.0.1"}, Address::loopback()));
+        CTEST_CHECK(alive.isNull());
+    }
+
     void idleHostSchedulesOnlyActualDeadlines() {
         LanPeer host;
         CTEST_CHECK(host.startHost("desktop", "Desktop", [](const auto &, const auto &) {
@@ -230,6 +287,13 @@ int main(int argc, char** argv)
     const bool offline = selection == "--offline";
     web_test::CTestRunner runner(offline ? std::string_view{} : selection);
     LanTests tests;
+    if (!offline)
+        runner.run("hostStartPreservesReentrantNewerHost", [&] { tests.hostStartPreservesReentrantNewerHost(); });
+    if (!offline)
+        runner.run("offerDuringHostNotificationKeepsStartSuccessful", [&] { tests.offerDuringHostNotificationKeepsStartSuccessful(); });
+    if (!offline)
+        runner.run("offerPreservesReentrantNewerOffer", [&] { tests.offerPreservesReentrantNewerOffer(); });
+    runner.run("hostStartAllowsDestructionDuringStop", [&] { tests.hostStartAllowsDestructionDuringStop(); });
     if (!offline)
         runner.run("idleHostSchedulesOnlyActualDeadlines", [&] { tests.idleHostSchedulesOnlyActualDeadlines(); });
     if (!offline)

@@ -5,7 +5,7 @@ find_program(IIWEBSERVER_TEST_OPENSSL openssl REQUIRED)
 execute_process(COMMAND "${IIWEBSERVER_TEST_OPENSSL}" req -x509 -newkey rsa:2048 -nodes
     -keyout "${IIWEBSERVER_TEST_DIRECTORY}/test-ca-key.pem" -out "${IIWEBSERVER_TEST_DIRECTORY}/test-ca.pem"
     -days 2 -subj /CN=iiWebServer-Test-CA -addext basicConstraints=critical,CA:TRUE
-    -addext keyUsage=critical,keyCertSign,cRLSign
+    -addext keyUsage=critical,keyCertSign,cRLSign -addext subjectKeyIdentifier=hash
     RESULT_VARIABLE test_certificate_result OUTPUT_QUIET ERROR_QUIET)
 if(NOT test_certificate_result EQUAL 0)
     message(FATAL_ERROR "Could not generate the ephemeral TLS test certificate")
@@ -16,8 +16,9 @@ execute_process(COMMAND "${IIWEBSERVER_TEST_OPENSSL}" req -new -newkey rsa:2048 
 if(NOT test_certificate_result EQUAL 0)
     message(FATAL_ERROR "Could not generate the TLS test request")
 endif()
+# Strict X.509 verifiers require the leaf to identify its issuing test CA.
 file(WRITE "${IIWEBSERVER_TEST_DIRECTORY}/test-cert.ext"
-    "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\n")
+    "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\n")
 execute_process(COMMAND "${IIWEBSERVER_TEST_OPENSSL}" x509 -req -in "${IIWEBSERVER_TEST_DIRECTORY}/test.csr"
     -CA "${IIWEBSERVER_TEST_DIRECTORY}/test-ca.pem" -CAkey "${IIWEBSERVER_TEST_DIRECTORY}/test-ca-key.pem"
     -CAcreateserial -out "${IIWEBSERVER_TEST_DIRECTORY}/test-cert.pem" -days 2 -sha256

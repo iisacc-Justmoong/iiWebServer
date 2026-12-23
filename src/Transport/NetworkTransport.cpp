@@ -52,6 +52,9 @@ struct WebSocket::Private : std::enable_shared_from_this<WebSocket::Private> {
     std::vector<net::IpEndpoint> addresses;
     std::size_t nextAddress = 0;
     std::uint64_t generation = 0;
+    // Distinguishes explicit open/abort/close calls made by synchronous
+    // observers while a previous open is retiring this transport.
+    std::uint64_t operationRevision = 0;
     explicit Private(WebSocket *q) : owner(q) { deadline.setSingleShot(true); }
     ~Private() { if (stream) { detach(*stream); stream->close(); } }
     void finish(QString message = {}) {
@@ -61,8 +64,11 @@ struct WebSocket::Private : std::enable_shared_from_this<WebSocket::Private> {
         deadline.stop(); if (stream) { detach(*stream); stream->close(); }
         session.reset(); output.clear();
         const auto keep = shared_from_this();
-        if (owner && !error.isEmpty()) emit owner->errorOccurred();
-        if (owner && !notified) { notified = true; emit owner->disconnected(); }
+        const QPointer<WebSocket> alive(owner);
+        if (alive && !error.isEmpty()) emit alive->errorOccurred();
+        // An error observer may already have installed a replacement socket.
+        // A disconnect from this retired instance must not tear it down.
+        if (alive && alive->d.get() == this && !notified) { notified = true; emit alive->disconnected(); }
     }
     void flush() {
         if (!session || !stream || !stream->is_connected()) return;
@@ -170,9 +176,12 @@ WebSocket::~WebSocket() { d->owner = nullptr; d->finish(); }
 void WebSocket::setTlsConfiguration(TlsConfiguration tls) { d->tls = std::move(tls); }
 void WebSocket::open(const QUrl &url) {
     const QPointer<WebSocket> alive(this);
+    const auto previous = d;
+    const auto revision = previous->operationRevision + 1;
     abort();
-    if (!alive) return;
-    const auto config = d->tls;
+    if (!alive || d != previous || previous->operationRevision != revision) return;
+    const auto config = previous->tls;
+    previous->owner = nullptr;
     d = std::make_shared<Private>(this); d->tls = config; d->url = url;
     d->state = net::SocketState::connecting;
     const auto weak = std::weak_ptr<Private>(d);
@@ -202,9 +211,10 @@ void WebSocket::open(const QUrl &url) {
         if (!admission) p->finish("WebSocket resolver is busy");
     });
 }
-void WebSocket::abort() { auto p = d; p->finish(); }
+void WebSocket::abort() { auto p = d; ++p->operationRevision; p->finish(); }
 void WebSocket::close(quint16 code, const QString &reason) {
     auto p = d;
+    ++p->operationRevision;
     if (!p->session || p->state != net::SocketState::connected) { p->finish(); return; }
     auto result = p->session->close(code, reason.toStdString());
     if (!result) { p->finish(QString::fromStdString(result.error().message)); return; }

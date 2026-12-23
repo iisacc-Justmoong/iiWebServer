@@ -14,7 +14,7 @@
       "document_id": "urn:iisacc:document:130de6bbb4986a8a9f107e57d720842cd3ca3a75daa4b55db0a415d409d2834b",
       "source": "AGENT.md",
       "agent_json": "docs/Entrypoints/AGENT.agent.json",
-      "source_sha256": "c1f855f35b84e528b77ebd75b411069c26530469890f2b8d3ef294509d50dbba",
+      "source_sha256": "cb15cdff1cf3b1ade11ce798fa0ce4842c11f58b570e85b529514ef471dbf659",
       "role": "instructions"
     },
     {
@@ -63,7 +63,7 @@
       "document_id": "urn:iisacc:document:39a7ef37b6274f1cba0526bba7dade51018e52792bf15a3d0cdaa7481cdf7560",
       "source": "docs/Network.md",
       "agent_json": "docs/Network.agent.json",
-      "source_sha256": "e93b20ff38c7b58cceeb4b7eba299ae9043d99a5de8131bea5b3b193ce466463",
+      "source_sha256": "fd203d2b121804b0f2f718e0d28694d80886f3c6eb4100023b575d67b1d43ef4",
       "role": "guide"
     },
     {
@@ -118,7 +118,7 @@
   },
   "provenance": {
     "generator": "workspace-docs",
-    "version": "1.0.0+manual-projection",
+    "version": "1.0.0",
     "profile": "lossless-blocks-v1",
     "derived": true
   }

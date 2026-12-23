@@ -294,6 +294,10 @@ if(BUILD_TESTING)
     target_link_libraries(iiWebServerLanTests PRIVATE iiWebServer::iiWebServer)
     web_resource_test(iiWebServer.lan -- "$<TARGET_FILE:iiWebServerLanTests>")
     web_resource_test(iiWebServer.lan_offline -- "$<TARGET_FILE:iiWebServerLanTests>" --offline)
+    foreach(_case hostStartPreservesReentrantNewerHost offerDuringHostNotificationKeepsStartSuccessful
+                  offerPreservesReentrantNewerOffer hostStartAllowsDestructionDuringStop)
+        web_resource_test("iiWebServer.lan_reentrancy.${_case}" -- "$<TARGET_FILE:iiWebServerLanTests>" "${_case}")
+    endforeach()
     set_tests_properties(iiWebServer.lan PROPERTIES TIMEOUT 45)
     add_executable(iiWebServerSessionResponseTests tests/session_response.cpp src/Peers/SessionResponse.cpp src/Peers/SessionResponse.h)
     set_target_properties(iiWebServerSessionResponseTests PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
@@ -303,6 +307,20 @@ if(BUILD_TESTING)
     target_link_libraries(iiWebServerTests PRIVATE iiWebServer::iiWebServer)
     web_resource_test(iiWebServer.hosting --certificates -- "$<TARGET_FILE:iiWebServerTests>")
     web_resource_test(iiWebServer.hosting_offline -- "$<TARGET_FILE:iiWebServerTests>" --offline)
+    foreach(_case peerStartPreservesReentrantNewerClient peerStopPreservesSessionStartedByCompletion
+                  peerStartAllowsDestructionDuringStop socketReopenPreservesNewerEndpoint
+                  socketReopenHonoursAbortDuringDisconnect socketErrorDoesNotDisconnectReplacement
+                  bindingPolicyChangeSupersedesOlderPeerStart unchangedBindingPolicyKeepsPeerStart)
+        web_resource_test("iiWebServer.peer_reentrancy.${_case}" -- "$<TARGET_FILE:iiWebServerTests>" "${_case}")
+    endforeach()
+    web_resource_test(iiWebServer.device_bound_client_sessions -- "$<TARGET_FILE:iiWebServerTests>" deviceBoundRelayKeepsConcurrentClientSessionsIndependent)
+    web_resource_test(iiWebServer.account_only_duplicate_clients -- "$<TARGET_FILE:iiWebServerTests>" accountOnlyRelayStillRejectsDuplicateClients)
+    set_tests_properties(iiWebServer.device_bound_client_sessions iiWebServer.account_only_duplicate_clients PROPERTIES TIMEOUT 30)
+    web_resource_test(iiWebServer.managed_auth_recovery -- "$<TARGET_FILE:iiWebServerTests>" managedPeerRecoversWhenAccountVerificationReturns)
+    web_resource_test(iiWebServer.relay_deadline -- "$<TARGET_FILE:iiWebServerTests>" relayHonoursLongerPeerDeadline)
+    set_tests_properties(iiWebServer.relay_deadline PROPERTIES TIMEOUT 45)
+    web_resource_test(iiWebServer.relay_deadline_validation -- "$<TARGET_FILE:iiWebServerTests>" relayValidatesRequestedDeadline)
+    set_tests_properties(iiWebServer.relay_deadline_validation PROPERTIES TIMEOUT 45)
     add_executable(iiWebServerSignalRecorderTests tests/signal_recorder_tests.cpp)
     set_target_properties(iiWebServerSignalRecorderTests PROPERTIES AUTOMOC ON)
     target_link_libraries(iiWebServerSignalRecorderTests PRIVATE Qt6::Core)
@@ -318,6 +336,7 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ctest_pairing.py")
     set_tests_properties(iiWebServer.pairing PROPERTIES TIMEOUT 45)
     set_tests_properties(iiWebServer.hosting PROPERTIES TIMEOUT 60)
+    set_tests_properties(iiWebServer.managed_auth_recovery PROPERTIES TIMEOUT 30)
     add_executable(iiWebServerHelloWorld tests/hello_world.cpp)
     target_link_libraries(iiWebServerHelloWorld PRIVATE iiWebServer::iiWebServer)
     set_target_properties(iiWebServerHelloWorld PROPERTIES CXX_EXTENSIONS OFF)
@@ -429,6 +448,25 @@ if(NOT IOS AND NOT ANDROID)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/process_hosting.py" "$<TARGET_FILE:ii-server-relay>"
             "$<TARGET_FILE:ii-web-server>" "@WORK@")
         set_tests_properties(iiWebServer.process_hosting PROPERTIES TIMEOUT 45)
+        set(IIWEBSERVER_LEGACY_PEER_PREFIX "" CACHE PATH
+            "Optional preserved macOS iiWebServer prefix for mixed-version relay verification")
+        if(IIWEBSERVER_LEGACY_PEER_PREFIX)
+            if(NOT APPLE OR NOT BUILD_SHARED_LIBS OR NOT EXISTS "${IIWEBSERVER_LEGACY_PEER_PREFIX}/bin/ii-web-server"
+               OR NOT EXISTS "${IIWEBSERVER_LEGACY_PEER_PREFIX}/lib/libiiWebServer.0.dylib")
+                message(FATAL_ERROR "Mixed-version verification requires shared libraries and a preserved peer prefix")
+            endif()
+            web_resource_test(iiWebServer.mixed_version_hosting -- "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/mixed_version_hosting.py"
+                "${IIWEBSERVER_LEGACY_PEER_PREFIX}/bin/ii-web-server" "$<TARGET_FILE:ii-web-server>"
+                "$<TARGET_FILE:ii-server-relay>" "${IIWEBSERVER_LEGACY_PEER_PREFIX}/lib/libiiWebServer.0.dylib"
+                "$<TARGET_FILE:iiWebServer>" "$<TARGET_FILE:iiWebServer>" "@WORK@")
+            set_tests_properties(iiWebServer.mixed_version_hosting PROPERTIES TIMEOUT 45)
+        endif()
+        add_executable(iiWebServerCliDeadlineTests tests/cli_deadline.cpp)
+        target_link_libraries(iiWebServerCliDeadlineTests PRIVATE iiWebServer::iiWebServer)
+        web_resource_test(iiWebServer.cli_deadline -- "$<TARGET_FILE:iiWebServerCliDeadlineTests>"
+            "$<TARGET_FILE:ii-web-server>")
+        set_tests_properties(iiWebServer.cli_deadline PROPERTIES TIMEOUT 40)
     endif()
 endif()
 

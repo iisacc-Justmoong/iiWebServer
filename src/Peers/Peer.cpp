@@ -30,7 +30,11 @@ public:
     QTimer timer, retry, authTimer;
     QJsonArray directory;
     QString account, error;
-    bool running = false, ready = false, fatal = false;
+    bool running = false, ready = false, fatal = false, requireBoundDevice = false, retiring = false;
+    // Changes whenever a caller replaces or stops the transport. Direct
+    // notification handlers may reenter, so an older operation must not
+    // resume cleanup or install its options over the newer one.
+    quint64 lifecycleRevision = 0;
     int backoff = 1000;
     explicit Private(Peer *owner) : q(owner) {
 
@@ -46,15 +50,21 @@ public:
         QObject::connect(&relay, &WebSocket::errorOccurred, q, [this] {
             if (!running) return;
             const QPointer<Peer> alive(q);
-            if (error.isEmpty()) error = relay.errorString(); emit q->stateChanged(); if (alive) scheduleReconnect();
+            const auto revision = lifecycleRevision;
+            if (error.isEmpty()) error = relay.errorString(); emit q->stateChanged();
+            if (alive && revision == lifecycleRevision) scheduleReconnect();
         });
         QObject::connect(&relay, &WebSocket::disconnected, q, [this] {
             const QPointer<Peer> alive(q);
+            const auto revision = lifecycleRevision;
             authTimer.stop(); ready = false; directory = {}; account.clear();
             resetLocal();
-            for (const auto &id : requests.keys()) { finish(id, protocol::error("connection_lost")); if (!alive) return; }
-            emit q->stateChanged(); if (!alive) return;
-            emit q->peersChanged(); if (alive) scheduleReconnect();
+            for (const auto &id : requests.keys()) {
+                finish(id, protocol::error("connection_lost"));
+                if (!alive || revision != lifecycleRevision) return;
+            }
+            emit q->stateChanged(); if (!alive || revision != lifecycleRevision) return;
+            emit q->peersChanged(); if (alive && revision == lifecycleRevision) scheduleReconnect();
         });
         QObject::connect(&relay, &WebSocket::textMessageReceived, q, [this](const QString &m) { message(parse(m)); });
     }
@@ -93,10 +103,19 @@ public:
     }
     void remote(const QString &peer) {
         connecting.remove(peer); attempts.remove(peer);
+        const QPointer<Peer> alive(q);
         for (const auto &id : requests.keys()) {
             auto &r = requests[id]; if (r.peer != peer || !r.transport.isEmpty()) continue;
+            const auto remaining = QDateTime::currentDateTimeUtc().msecsTo(r.deadline);
+            if (remaining <= 0) { finish(id, protocol::error("timeout")); if (!alive) return; continue; }
             r.transport = "remote";
-            if (!send(&relay, {{"type", "request"}, {"id", id}, {"peerId", peer}, {"payload", r.payload}})) finish(id, protocol::error("connection_lost"));
+            // Account for time already spent finding or connecting to the
+            // host. The client still enforces its own end-to-end deadline.
+            const auto lifetime = int(qMin(remaining, qint64(MaximumRelayRequestLifetimeMs)));
+            if (!send(&relay, {{"type", "request"}, {"id", id}, {"peerId", peer},
+                               {"timeoutMs", lifetime}, {"payload", r.payload}})) {
+                finish(id, protocol::error("connection_lost")); if (!alive) return;
+            }
         }
     }
     void local(WebSocket *socket) {
@@ -222,13 +241,26 @@ public:
     void message(const QJsonObject &m) {
         const auto type = m.value("type").toString();
         if (type == "authenticated") {
+            if (requireBoundDevice && (m.value("deviceBound") != true || m.value("deviceId").toString() != options.peerId)) {
+                const QPointer<Peer> alive(q);
+                error = "device_binding_required"; fatal = true; relay.close(); if (alive) emit q->stateChanged(); return;
+            }
             account = m.value("accountId").toString();
             send(&relay, {{"type", "register"}, {"peerId", options.peerId}, {"name", options.name},
                 {"service", options.service}, {"host", options.hostFiles}, {"metadata", options.metadata}, {"localUrls", localUrls()},
                 {"fingerprint", certificateFingerprint(options.localTls)}}); return;
         }
         if (type == "registered") { ready = true; backoff = 1000; error.clear(); emit q->stateChanged(); return; }
-        if (type == "error") { error = m.value("error").toString(); fatal = true; emit q->stateChanged(); return; }
+        if (type == "error") {
+            error = m.value("error").toString();
+            // The managed relay deliberately reports both a revoked session
+            // and an unavailable account verifier as unauthenticated. Keep
+            // access closed, but let the existing bounded reconnect backoff
+            // recover when the authority becomes available again. Explicit
+            // binding and other protocol errors remain terminal.
+            fatal = !(requireBoundDevice && error == QLatin1String("unauthenticated"));
+            emit q->stateChanged(); return;
+        }
         if (!ready) return;
         if (type == "pairing") { emit q->pairingEvent(m); return; }
         if (type == "peers") {
@@ -270,12 +302,28 @@ public:
     }
 };
 Peer::Peer(QObject *parent) : QObject(parent), d(std::make_unique<Private>(this)) {}
-Peer::~Peer() { stop(); }
+Peer::~Peer() { d->retiring = true; stop(); }
+bool Peer::requireDeviceBinding(bool required) {
+    if (d->running || d->retiring) return false;
+    // A direct stop observer may change the binding policy before an older
+    // start resumes. Treat an actual policy change as a newer transport intent
+    // so the older start cannot silently use a different authorization mode.
+    if (d->requireBoundDevice != required) {
+        d->requireBoundDevice = required;
+        ++d->lifecycleRevision;
+    }
+    return true;
+}
 bool Peer::start(const PeerOptions &options, RequestHandler handler) {
-    const QPointer<Peer> alive(this); stop(); if (!alive) return false; d->error.clear();
+    if (d->retiring) return false;
+    const QPointer<Peer> alive(this);
+    const auto revision = d->lifecycleRevision + 1;
+    stop();
+    if (!alive || revision != d->lifecycleRevision || d->retiring) return false;
+    d->error.clear();
     if (!endpoint(options.relayUrl, "wss", "ws") || options.credential.isEmpty() || options.credential.size() > 16384
         || !identifier(options.peerId) || !identifier(options.service) || options.name.size() > 128
-        || options.localTimeoutMs < 50 || options.localTimeoutMs > 10000 || options.requestTimeoutMs < 100 || options.requestTimeoutMs > 120000) {
+        || options.localTimeoutMs < 50 || options.localTimeoutMs > 10000 || options.requestTimeoutMs < 100 || options.requestTimeoutMs > MaximumRelayRequestLifetimeMs) {
         d->error = "Invalid peer identity, credential, URL or timeout."; emit stateChanged(); return false;
     }
     d->options = options; d->handler = std::move(handler); d->fatal = false; d->backoff = 1000;
@@ -291,17 +339,22 @@ bool Peer::start(const PeerOptions &options, RequestHandler handler) {
             }
         });
     }
-    d->running = true; d->openRelay(); return true;
+    d->running = true; d->openRelay();
+    return alive && revision == d->lifecycleRevision && !d->retiring;
 }
 void Peer::stop() {
     const QPointer<Peer> alive(this);
+    const auto revision = ++d->lifecycleRevision;
     d->running = false; d->retry.stop(); d->authTimer.stop(); d->timer.stop();
     d->server.reset(); d->resetLocal();
     d->ready = false; d->relay.abort();
-    if (!alive) return;
-    for (const auto &id : d->requests.keys()) { d->finish(id, protocol::error("stopped")); if (!alive) return; }
+    if (!alive || revision != d->lifecycleRevision) return;
+    for (const auto &id : d->requests.keys()) {
+        d->finish(id, protocol::error("stopped"));
+        if (!alive || revision != d->lifecycleRevision) return;
+    }
     d->directory = {}; d->account.clear(); d->options.credential.clear(); d->handler = {};
-    emit stateChanged(); if (alive) emit peersChanged();
+    emit stateChanged(); if (alive && revision == d->lifecycleRevision) emit peersChanged();
 }
 bool Peer::isReady() const { return d->ready; }
 QJsonArray Peer::peers() const { return d->directory; }

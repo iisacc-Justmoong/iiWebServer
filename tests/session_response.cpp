@@ -4,6 +4,7 @@
 #include <string>
 
 using iiWebServer::detail::accountSessionSubject;
+using iiWebServer::detail::accountDeviceSession;
 
 static ii::network::HttpResponse response(std::string body)
 {
@@ -18,6 +19,19 @@ int main()
 {
     web_test::CTestRunner runner;
     const std::string valid = R"({"data":{"accountSession":{"account":{"sub":"verified-alice"}}}})";
+    runner.run("device_session_requires_verified_account_and_device", [&] {
+        auto identity = accountDeviceSession(response(R"({"data":{"appSession":{"account":{"sub":"alice"},"device":{"id":"host-1"}}}})"));
+        CTEST_CHECK(identity); CTEST_COMPARE(identity->first, "alice"); CTEST_COMPARE(identity->second, "host-1");
+        for (const auto* body : {
+                 R"({"data":{"appSession":{"account":{"sub":"alice"},"device":{"id":""}}}})",
+                 R"({"data":{"appSession":{"account":{"sub":"alice"},"device":null}}})",
+                 R"({"data":{"appSession":{"account":null,"device":{"id":"host-1"}}}})",
+                 R"({"data":{"appSession":{"account":{"sub":"alice"},"device":{"id":7}}}})",
+                 R"({"data":{"appSession":{"account":{"sub":"alice"},"device":{"id":"host-1"}}},"errors":[]})"})
+            CTEST_CHECK(!accountDeviceSession(response(body)));
+        auto denied = response(R"({"data":{"appSession":{"account":{"sub":"alice"},"device":{"id":"host-1"}}}})");
+        denied.status = 302; CTEST_CHECK(!accountDeviceSession(denied));
+    });
     runner.run("verified_subject_and_unicode", [&] {
         auto value = accountSessionSubject(response(valid));
         CTEST_CHECK(value); CTEST_COMPARE(*value, "verified-alice");

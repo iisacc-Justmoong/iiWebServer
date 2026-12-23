@@ -10,14 +10,14 @@
   },
   "source": {
     "path": "AGENT.md",
-    "sha256": "c1f855f35b84e528b77ebd75b411069c26530469890f2b8d3ef294509d50dbba",
-    "bytes": 1880,
-    "line_count": 21,
+    "sha256": "cb15cdff1cf3b1ade11ce798fa0ce4842c11f58b570e85b529514ef471dbf659",
+    "bytes": 592,
+    "line_count": 10,
     "encoding": "utf-8",
     "language": "ko"
   },
   "document": {
-    "title": "iiWebServer 에이전트 지침",
+    "title": "iiWebServer 에이전트 진입점",
     "role": "instructions",
     "authority": "markdown_source"
   },
@@ -27,9 +27,9 @@
       "kind": "heading",
       "start_line": 1,
       "end_line": 1,
-      "raw": "# iiWebServer 에이전트 지침\n",
+      "raw": "# iiWebServer 에이전트 진입점\n",
       "level": 1,
-      "title": "iiWebServer 에이전트 지침"
+      "title": "iiWebServer 에이전트 진입점"
     },
     {
       "id": "b000002",
@@ -43,7 +43,7 @@
       "kind": "paragraph",
       "start_line": 3,
       "end_line": 3,
-      "raw": "빌드 결과는 `build/`에 둔다. 인증서, 파일 서버 테스트 자료와 임시 파일은 `resources/`의 테스트별 작업 공간을 사용하고 종료 후 정리한다. 프로토콜 의존성과 스테이징 자료도 `resources/`에 둔다. 실행 중인 다른 작업과 사용자 데이터를 보존하며 앱·서버 실행 검증은 명시적으로 요청된 경우에 수행한다.\n"
+      "raw": "프로젝트 작업 지침은 [AGENTS.md](AGENTS.md), 사용자용 진입 문서는 [README.md](README.md)를 따른다. 관련 문서와 에이전트 투영은 [문서 색인](docs/agent-index.json)에서 찾는다. 계정 인증과 LAN·인터넷 중계의 현재 계약 및 검증 범위는 [네트워크 문서](docs/Network.md)에 기록한다.\n"
     },
     {
       "id": "b000004",
@@ -54,19 +54,17 @@
     },
     {
       "id": "b000005",
-      "kind": "html",
+      "kind": "thematic_break",
       "start_line": 5,
       "end_line": 5,
-      "raw": "<!-- workspace-docs:agent:start -->\n"
+      "raw": "---\n"
     },
     {
       "id": "b000006",
-      "kind": "heading",
+      "kind": "paragraph",
       "start_line": 6,
       "end_line": 6,
-      "raw": "## 문서 구조와 에이전트 탐색\n",
-      "level": 2,
-      "title": "문서 구조와 에이전트 탐색"
+      "raw": "작성: Codex (GPT-6) · 2026-12-15 06:29 KST\n"
     },
     {
       "id": "b000007",
@@ -77,85 +75,33 @@
     },
     {
       "id": "b000008",
-      "kind": "list",
+      "kind": "heading",
       "start_line": 8,
-      "end_line": 14,
-      "raw": "- 프로젝트 루트의 `README.md`는 사람용 영문 진입 문서이며 `AGENT.md`는 에이전트 진입점이다.\n- 하위 인간용 Markdown과 구조화된 agent JSON을 함께 유지한다. Markdown이 원본이며 JSON은 원문 해시와 줄 범위를 가진 파생 문서이다.\n- 먼저 [docs/agent-index.json](docs/agent-index.json)에서 관련 문서와 JSON 투영을 찾는다. 원문 SHA-256이 다르면 현재 Markdown을 읽고 투영을 갱신한다.\n- JSON의 규칙 후보는 검색용 어휘 일치 결과이다. 과거 기록·예제·실패 상태를 현재 지시나 검증 완료로 자동 해석하지 않는다.\n- 기존 프로젝트별 규칙, 동결된 증거, 라이선스, 외부 원본, 사용자 데이터와 다른 작업의 변경을 보존한다.\n- 이 문서 재편 지침은 과거 작업의 기능 구현·배포를 자동 재개하라는 요청이 아니다. 현재 사용자의 작업 범위를 우선한다.\n- 문서를 수정하면 JSON 쌍·색인을 함께 갱신하고 검증한다. 기존 소스 변경에 대한 빌드·테스트 규칙은 계속 따른다.\n",
-      "items": [
-        {
-          "marker": "-",
-          "text": "프로젝트 루트의 `README.md`는 사람용 영문 진입 문서이며 `AGENT.md`는 에이전트 진입점이다.",
-          "checked": null
-        },
-        {
-          "marker": "-",
-          "text": "하위 인간용 Markdown과 구조화된 agent JSON을 함께 유지한다. Markdown이 원본이며 JSON은 원문 해시와 줄 범위를 가진 파생 문서이다.",
-          "checked": null
-        },
-        {
-          "marker": "-",
-          "text": "먼저 [docs/agent-index.json](docs/agent-index.json)에서 관련 문서와 JSON 투영을 찾는다. 원문 SHA-256이 다르면 현재 Markdown을 읽고 투영을 갱신한다.",
-          "checked": null
-        },
-        {
-          "marker": "-",
-          "text": "JSON의 규칙 후보는 검색용 어휘 일치 결과이다. 과거 기록·예제·실패 상태를 현재 지시나 검증 완료로 자동 해석하지 않는다.",
-          "checked": null
-        },
-        {
-          "marker": "-",
-          "text": "기존 프로젝트별 규칙, 동결된 증거, 라이선스, 외부 원본, 사용자 데이터와 다른 작업의 변경을 보존한다.",
-          "checked": null
-        },
-        {
-          "marker": "-",
-          "text": "이 문서 재편 지침은 과거 작업의 기능 구현·배포를 자동 재개하라는 요청이 아니다. 현재 사용자의 작업 범위를 우선한다.",
-          "checked": null
-        },
-        {
-          "marker": "-",
-          "text": "문서를 수정하면 JSON 쌍·색인을 함께 갱신하고 검증한다. 기존 소스 변경에 대한 빌드·테스트 규칙은 계속 따른다.",
-          "checked": null
-        }
-      ]
+      "end_line": 8,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
     },
     {
       "id": "b000009",
       "kind": "blank",
-      "start_line": 15,
-      "end_line": 15,
+      "start_line": 9,
+      "end_line": 9,
       "raw": "\n"
     },
     {
       "id": "b000010",
-      "kind": "paragraph",
-      "start_line": 16,
-      "end_line": 16,
-      "raw": "Workspace에서 이 프로젝트의 문서를 갱신하는 명령은 다음과 같다.\n"
-    },
-    {
-      "id": "b000011",
-      "kind": "blank",
-      "start_line": 17,
-      "end_line": 17,
-      "raw": "\n"
-    },
-    {
-      "id": "b000012",
-      "kind": "fenced_code",
-      "start_line": 18,
-      "end_line": 20,
-      "raw": "```sh\npython3 ../../Engineering/WorkspaceDocumentation/App/workspace_docs.py --workspace ../.. sync --project SDK/iiWebServer\n```\n",
-      "language": "sh",
-      "code": "python3 ../../Engineering/WorkspaceDocumentation/App/workspace_docs.py --workspace ../.. sync --project SDK/iiWebServer\n",
-      "closed": true
-    },
-    {
-      "id": "b000013",
-      "kind": "html",
-      "start_line": 21,
-      "end_line": 21,
-      "raw": "<!-- workspace-docs:agent:end -->\n"
+      "kind": "list",
+      "start_line": 10,
+      "end_line": 10,
+      "raw": "- 작성: Codex | 2026-12-15T06:29:00+09:00 | 프로젝트 지침과 네트워크 문서의 에이전트 진입점을 추가.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "작성: Codex | 2026-12-15T06:29:00+09:00 | 프로젝트 지침과 네트워크 문서의 에이전트 진입점을 추가.",
+          "checked": null
+        }
+      ]
     }
   ],
   "outline": [
@@ -163,43 +109,50 @@
       "block_id": "b000001",
       "parent_id": null,
       "level": 1,
-      "title": "iiWebServer 에이전트 지침",
-      "anchor": "iiwebserver-에이전트-지침",
+      "title": "iiWebServer 에이전트 진입점",
+      "anchor": "iiwebserver-에이전트-진입점",
       "start_line": 1
     },
     {
-      "block_id": "b000006",
+      "block_id": "b000008",
       "parent_id": "b000001",
       "level": 2,
-      "title": "문서 구조와 에이전트 탐색",
-      "anchor": "문서-구조와-에이전트-탐색",
-      "start_line": 6
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록",
+      "start_line": 8
     }
   ],
   "indexes": {
-    "directive_candidates": [
-      {
-        "block_id": "b000008",
-        "line": 11,
-        "text": "- JSON의 규칙 후보는 검색용 어휘 일치 결과이다. 과거 기록·예제·실패 상태를 현재 지시나 검증 완료로 자동 해석하지 않는다.",
-        "basis": "lexical_match",
-        "context": "list"
-      }
-    ],
-    "commands": [
-      {
-        "block_id": "b000012",
-        "language": "sh",
-        "code": "python3 ../../Engineering/WorkspaceDocumentation/App/workspace_docs.py --workspace ../.. sync --project SDK/iiWebServer\n"
-      }
-    ],
+    "directive_candidates": [],
+    "commands": [],
     "links": [
       {
-        "block_id": "b000008",
-        "label": "docs/agent-index.json",
+        "block_id": "b000003",
+        "label": "AGENTS.md",
+        "target": "AGENTS.md",
+        "kind": "relative",
+        "line": 3
+      },
+      {
+        "block_id": "b000003",
+        "label": "README.md",
+        "target": "README.md",
+        "kind": "relative",
+        "line": 3
+      },
+      {
+        "block_id": "b000003",
+        "label": "문서 색인",
         "target": "docs/agent-index.json",
         "kind": "relative",
-        "line": 10
+        "line": 3
+      },
+      {
+        "block_id": "b000003",
+        "label": "네트워크 문서",
+        "target": "docs/Network.md",
+        "kind": "relative",
+        "line": 3
       }
     ],
     "tables": []

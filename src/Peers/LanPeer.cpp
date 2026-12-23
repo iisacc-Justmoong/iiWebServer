@@ -106,7 +106,11 @@ public:
     QTimer timer;
     QDateTime deadline, connectDeadline;
     int addressIndex = 0;
-    bool clientPaired = false, helloSent = false, stopping = false;
+    bool clientPaired = false, helloSent = false, stopping = false, retiring = false;
+    // A synchronous observer can replace a transport or pairing offer while
+    // an older operation is notifying it. Track these independently: creating
+    // an offer is a normal reaction to a host-start notification.
+    quint64 lifecycleRevision = 0, pairingRevision = 0;
     explicit Private(LanPeer *owner) : q(owner) {
         timer.setParent(q); timer.setObjectName(QStringLiteral("LanPeer.deadline"));
         timer.setSingleShot(true); timer.setTimerType(Qt::PreciseTimer);
@@ -263,9 +267,13 @@ public:
     }
 };
 LanPeer::LanPeer(QObject *parent) : QObject(parent), d(std::make_unique<Private>(this)) {}
-LanPeer::~LanPeer() { stop(); }
+LanPeer::~LanPeer() { d->retiring = true; stop(); }
 bool LanPeer::startHost(QString hostId, QString name, RequestHandler handler, QStringList addresses, Address bindAddress) {
+    if (d->retiring) return false;
+    const QPointer<LanPeer> alive(this);
+    const auto revision = d->lifecycleRevision + 1;
     stop();
+    if (!alive || revision != d->lifecycleRevision || d->retiring) return false;
 #ifndef IIWEBSERVER_LAN_HOST
     Q_UNUSED(hostId); Q_UNUSED(name); Q_UNUSED(handler); Q_UNUSED(addresses); Q_UNUSED(bindAddress);
     d->fail("Only desktop Society can host Files."); return false;
@@ -299,41 +307,69 @@ bool LanPeer::startHost(QString hostId, QString name, RequestHandler handler, QS
             });
         }
     });
-    d->phase = "hosting"; emit changed(); return true;
+    d->phase = "hosting"; emit changed();
+    return alive && revision == d->lifecycleRevision && !d->retiring;
 #endif
 }
 QString LanPeer::createOffer(int lifetimeSeconds) {
-    if (!hosting() || lifetimeSeconds < 1 || lifetimeSeconds > 60) return {};
-    cancelPairing(); d->error.clear(); d->phase = "showing"; d->offer.code = randomCode();
+    if (d->retiring || !hosting() || lifetimeSeconds < 1 || lifetimeSeconds > 60) return {};
+    const QPointer<LanPeer> alive(this);
+    const auto lifecycle = d->lifecycleRevision;
+    const auto revision = d->pairingRevision + 1;
+    cancelPairing();
+    if (!alive || lifecycle != d->lifecycleRevision || revision != d->pairingRevision || d->retiring || !hosting()) return {};
+    d->error.clear(); d->phase = "showing"; d->offer.code = randomCode();
     d->offer.expiresAt = QDateTime::currentDateTimeUtc().addSecs(lifetimeSeconds); d->qr = d->offer.encode();
-    emit changed(); return d->qr;
+    const auto offer = d->qr;
+    emit changed();
+    return alive && lifecycle == d->lifecycleRevision && revision == d->pairingRevision && !d->retiring ? offer : QString{};
 }
 bool LanPeer::join(const QString &qr, QString peerId, QString name) {
-    stop(); LanLink link;
+    if (d->retiring) return false;
+    const QPointer<LanPeer> alive(this);
+    const auto revision = d->lifecycleRevision + 1;
+    stop();
+    if (!alive || revision != d->lifecycleRevision || d->retiring) return false;
+    LanLink link;
     if (!LanLink::decode(qr, &link) || link.expiresAt <= QDateTime::currentDateTimeUtc() || !identifier(peerId)
         || name.isEmpty() || name.size() > 128) { d->fail("This is not a valid, current local Society QR code."); return false; }
     d->joining = link; d->clientId = std::move(peerId); d->clientName = std::move(name); d->phase = "connecting";
     d->deadline = QDateTime::currentDateTimeUtc().addSecs(15); d->addressIndex = 0;
-    d->openAddress(); emit changed(); return true;
+    d->openAddress();
+    if (!alive || revision != d->lifecycleRevision || d->retiring) return false;
+    emit changed();
+    return alive && revision == d->lifecycleRevision && !d->retiring;
 }
 void LanPeer::cancelPairing() {
+    ++d->pairingRevision;
     d->qr.clear(); d->offer.code.clear(); d->expectedPeer.clear(); d->verificationCode.clear();
     for (auto *socket : d->clients.keys()) if (!d->clients.value(socket).paired) { socket->disconnect(this); d->clients.remove(socket); socket->abort(); socket->deleteLater(); }
     if (d->client && !d->clientPaired) { auto *socket = d->client.data(); d->client = nullptr; socket->disconnect(this); socket->abort(); socket->deleteLater(); }
     d->phase = hosting() ? "hosting" : d->clientPaired ? "paired" : "idle"; d->error.clear(); emit changed();
 }
 void LanPeer::stop() {
+    const QPointer<LanPeer> alive(this);
+    const auto revision = ++d->lifecycleRevision;
+    ++d->pairingRevision;
     d->stopping = true; d->timer.stop(); d->server.reset();
     if (d->client) { auto *socket = d->client.data(); d->client = nullptr; socket->disconnect(this); socket->abort(); socket->deleteLater(); }
     for (auto *socket : d->clients.keys()) { socket->disconnect(this); socket->abort(); socket->deleteLater(); }
     d->clients.clear(); d->clientPaired = false; d->handler = {}; d->offer = {}; d->joining = {}; d->qr.clear(); d->error.clear(); d->peerName.clear();
     d->expectedPeer.clear(); d->verificationCode.clear(); d->clientNonce.clear();
-    d->phase = "idle"; d->connectionError.clear(); const auto requests = d->requests.keys(); d->requests.clear();
-    for (const auto &id : requests) emit completed(id, protocol::error("stopped"), "local");
+    d->phase = "idle"; d->connectionError.clear(); const auto requests = d->requests.keys();
+    for (const auto &id : requests) {
+        if (d->requests.remove(id)) emit completed(id, protocol::error("stopped"), "local");
+        if (!alive || revision != d->lifecycleRevision) return;
+    }
     d->stopping = false; emit changed();
 }
 void LanPeer::setPairingAuthentication(PairingSigner signer, PairingVerifier verifier) {
-    stop(); d->signer = std::move(signer); d->verifier = std::move(verifier);
+    if (d->retiring) return;
+    const QPointer<LanPeer> alive(this);
+    const auto revision = d->lifecycleRevision + 1;
+    stop();
+    if (!alive || revision != d->lifecycleRevision || d->retiring) return;
+    d->signer = std::move(signer); d->verifier = std::move(verifier);
 }
 bool LanPeer::hosting() const { return bool(d->server); }
 QString LanPeer::createDeviceOffer(const QString &peerId, int lifetimeSeconds) {

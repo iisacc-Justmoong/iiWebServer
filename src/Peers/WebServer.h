@@ -19,6 +19,14 @@ struct IIWEBSERVER_EXPORT Principal {
 using AuthCompletion = std::function<void(Principal)>;
 // The trusted authority derives accountId from a credential, never from client JSON.
 using Authenticator = std::function<void(const QByteArray &, AuthCompletion)>;
+// A device-bound verifier derives both values from the credential authority;
+// peer IDs supplied over the socket are never accepted as proof of identity.
+struct IIWEBSERVER_EXPORT DevicePrincipal {
+    Principal account;
+    QString deviceId;
+};
+using DeviceAuthCompletion = std::function<void(DevicePrincipal)>;
+using DeviceAuthenticator = std::function<void(const QByteArray &, DeviceAuthCompletion)>;
 using RequestHandler = std::function<QJsonObject(const QString &peerId, const QJsonObject &)>;
 
 class IIWEBSERVER_EXPORT SessionAuthenticator final : public QObject {
@@ -27,6 +35,9 @@ public:
     explicit SessionAuthenticator(QUrl sessionUrl, QObject *parent = nullptr);
     ~SessionAuthenticator() override;
     void authenticate(const QByteArray &cookie, AuthCompletion completion);
+    // Request a native-app session from the trusted authority and return only
+    // its verified account and device. Cookies are not persisted or redirected.
+    void authenticateDevice(const QByteArray &cookie, DeviceAuthCompletion completion);
 private:
     class Private;
     std::unique_ptr<Private> d;
@@ -35,7 +46,12 @@ private:
 class IIWEBSERVER_EXPORT RelayServer final : public QObject {
     Q_OBJECT
 public:
+    enum DeviceBinding { DeviceBound };
     explicit RelayServer(Authenticator authenticate, QObject *parent = nullptr);
+    // Device-bound relays reject registration and reauthentication if a
+    // verified account session names another device. Legacy account-only relays
+    // remain available to other consumers through the existing constructor.
+    RelayServer(DeviceAuthenticator authenticate, DeviceBinding, QObject *parent = nullptr);
     ~RelayServer() override;
     // Plaintext is accepted only when bound to a literal loopback address.
     bool listen(const Address &address, quint16 port = 0,
@@ -64,7 +80,10 @@ struct IIWEBSERVER_EXPORT PeerOptions {
     TlsConfiguration relayTls = {};
     QStringList localAddresses; // Empty: enumerate active, non-loopback IPv4 interfaces.
     int localTimeoutMs = 1200;
-    int requestTimeoutMs = 15000;
+    // Overall request deadline, including connection setup and relay transit.
+    // A relay receives the remaining bounded lifetime; older relays can still
+    // apply their legacy shorter timeout.
+    int requestTimeoutMs = 60000;
 };
 
 // A consuming app can host and browse with the same Peer. All callbacks run on
@@ -74,6 +93,11 @@ class IIWEBSERVER_EXPORT Peer final : public QObject {
 public:
     explicit Peer(QObject *parent = nullptr);
     ~Peer() override;
+    // Set while stopped. Managed account clients fail closed unless the relay
+    // confirms that this exact device was verified by the account authority.
+    // A synchronous change during start supersedes that start; repeating the
+    // same policy does not. The peer and its callbacks remain on its Qt thread.
+    bool requireDeviceBinding(bool required);
     bool start(const PeerOptions &options, RequestHandler handler = {});
     void stop();
     bool isReady() const;
