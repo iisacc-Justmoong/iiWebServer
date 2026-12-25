@@ -5,6 +5,7 @@
 #include <QtCore/QFileInfo>
 #include <QtCore/QHash>
 #include <QtCore/QRegularExpression>
+#include <QtCore/QScopeGuard>
 #include <QtCore/QThread>
 #include <QtCore/QTimer>
 #include <QtCore/QUuid>
@@ -19,6 +20,13 @@
 
 namespace iiWebServer {
 namespace {
+// One Qt delivery is independent of every other transfer. The job must
+// already be retired when a receiver can synchronously delete the owner.
+void notifyFinished(FileTransfer &owner, const QString &id, const TransferResult &result) noexcept {
+    try { emit owner.finished(id, result); }
+    catch (...) { qWarning("File transfer completion handler failed"); }
+}
+
 struct Job {
     std::atomic_bool cancelled{false};
     QThread *thread = nullptr;
@@ -87,7 +95,9 @@ struct IO {
     QElapsedTimer lastProgress;
     std::function<void(qint64, qint64)> progress;
 };
-size_t writeData(char *data, size_t size, size_t count, void *opaque) {
+// libcurl's C frames must never be unwound. Each adapter returns the
+// documented abort sentinel, leaving the uncommitted destination untouched.
+size_t writeData(char *data, size_t size, size_t count, void *opaque) noexcept try {
     auto &io = *static_cast<IO *>(opaque);
     if (size && count > size_t(std::numeric_limits<qint64>::max()) / size) return 0;
     const auto n = qint64(size * count);
@@ -101,8 +111,11 @@ size_t writeData(char *data, size_t size, size_t count, void *opaque) {
     io.hash.addData(QByteArrayView(data, n));
     io.bytes += n;
     return size * count;
+} catch (...) {
+    static_cast<IO *>(opaque)->error = QStringLiteral("local_write_failed");
+    return 0;
 }
-size_t readData(char *data, size_t size, size_t count, void *opaque) {
+size_t readData(char *data, size_t size, size_t count, void *opaque) noexcept try {
     auto &io = *static_cast<IO *>(opaque);
     if (io.job->cancelled || (size && count > size_t(std::numeric_limits<qint64>::max()) / size)) return CURL_READFUNC_ABORT;
     const auto n = io.input->read(data, qint64(size * count));
@@ -110,23 +123,35 @@ size_t readData(char *data, size_t size, size_t count, void *opaque) {
     io.hash.addData(QByteArrayView(data, n));
     io.bytes += n;
     return size_t(n);
+} catch (...) {
+    static_cast<IO *>(opaque)->error = QStringLiteral("local_read_failed");
+    return CURL_READFUNC_ABORT;
 }
-int seekData(void *opaque, curl_off_t offset, int origin) {
+int seekData(void *opaque, curl_off_t offset, int origin) noexcept try {
     auto &io = *static_cast<IO *>(opaque);
     if (offset != 0 || origin != SEEK_SET || !io.input->seek(0)) return CURL_SEEKFUNC_CANTSEEK;
     io.hash.reset(); io.bytes = 0;
     return CURL_SEEKFUNC_OK;
+} catch (...) {
+    static_cast<IO *>(opaque)->error = QStringLiteral("local_read_failed");
+    return CURL_SEEKFUNC_FAIL;
 }
-int progressData(void *opaque, curl_off_t dlTotal, curl_off_t dlNow, curl_off_t ulTotal, curl_off_t ulNow) {
+int progressData(void *opaque, curl_off_t dlTotal, curl_off_t dlNow, curl_off_t ulTotal, curl_off_t ulNow) noexcept try {
     auto &io = *static_cast<IO *>(opaque);
     if (io.job->cancelled) return 1;
     const auto total = io.uploading ? ulTotal : dlTotal;
     if (io.maximum && total > io.maximum) { io.error = "size_limit_exceeded"; return 1; }
     if (io.lastProgress.elapsed() >= 100) {
-        io.progress(io.uploading ? ulNow : dlNow, total);
+        // Progress is advisory. Failure to enqueue it does not corrupt any
+        // bytes and must not abort an otherwise valid transfer.
+        try { io.progress(io.uploading ? ulNow : dlNow, total); }
+        catch (...) { /* The terminal notification still carries the byte count. */ }
         io.lastProgress.restart();
     }
     return 0;
+} catch (...) {
+    static_cast<IO *>(opaque)->error = QStringLiteral("transfer_failed");
+    return 1;
 }
 
 TransferResult perform(const TransferRequest &r, Job &job, std::function<void(qint64, qint64)> progress) {
@@ -161,6 +186,19 @@ TransferResult perform(const TransferRequest &r, Job &job, std::function<void(qi
         if (multi) curl_multi_cleanup(multi);
         result.error = "backend_initialization_failed"; return result;
     }
+    curl_slist *headers = nullptr;
+    // Also release partially initialized handles when an option conversion
+    // or a local operation throws. IO remains alive until cleanup returns.
+    const auto release = qScopeGuard([&] {
+        curl_easy_cleanup(easy);
+        curl_multi_cleanup(multi);
+        curl_slist_free_all(headers);
+    });
+    const auto addHeader = [&](const char *value) {
+        if (auto *appended = curl_slist_append(headers, value)) headers = appended;
+        else return false;
+        return true;
+    };
     CURLcode setup = CURLE_OK;
     auto option = [&](CURLoption name, auto value) {
         const auto code = curl_easy_setopt(easy, name, value);
@@ -201,8 +239,9 @@ TransferResult perform(const TransferRequest &r, Job &job, std::function<void(qi
     if (!r.sshPublicKey.isEmpty()) option(CURLOPT_SSH_PUBLIC_KEYFILE, iiFileProvider::FileDevice::encodeName(r.sshPublicKey).constData());
     if (!r.awsSigV4.isEmpty()) option(CURLOPT_AWS_SIGV4, r.awsSigV4.toLatin1().constData());
     if (r.url.scheme() == "ftpes" || r.url.scheme() == "ftps") option(CURLOPT_USE_SSL, long(CURLUSESSL_ALL));
-    curl_slist *headers = nullptr;
-    if (!r.bearerToken.isEmpty()) headers = curl_slist_append(headers, ("Authorization: Bearer " + r.bearerToken).constData());
+    if (!r.bearerToken.isEmpty() && !addHeader(("Authorization: Bearer " + r.bearerToken).constData())) {
+        result.error = "backend_initialization_failed"; return result;
+    }
     if (io.uploading) {
         option(CURLOPT_UPLOAD, 1L);
         option(CURLOPT_READFUNCTION, &readData);
@@ -213,7 +252,7 @@ TransferResult perform(const TransferRequest &r, Job &job, std::function<void(qi
     } else if (r.operation == TransferOperation::List) {
         if (r.url.scheme().startsWith("webdav")) {
             option(CURLOPT_CUSTOMREQUEST, "PROPFIND");
-            headers = curl_slist_append(headers, "Depth: 1");
+            if (!addHeader("Depth: 1")) { result.error = "backend_initialization_failed"; return result; }
         } else option(CURLOPT_DIRLISTONLY, 1L);
     }
     if (headers) option(CURLOPT_HTTPHEADER, headers);
@@ -243,9 +282,6 @@ TransferResult perform(const TransferRequest &r, Job &job, std::function<void(qi
     else if (httpVersion == CURL_HTTP_VERSION_1_1) result.httpVersion = "1.1";
     else if (httpVersion == CURL_HTTP_VERSION_2_0) result.httpVersion = "2";
     else if (httpVersion == CURL_HTTP_VERSION_3) result.httpVersion = "3";
-    curl_easy_cleanup(easy);
-    curl_multi_cleanup(multi);
-    curl_slist_free_all(headers);
     result.bytes = io.bytes;
     result.sha256 = io.hash.result().toHex();
     result.cancelled = job.cancelled;
@@ -334,20 +370,31 @@ QString FileTransfer::start(const TransferRequest &request) {
     if (error.isEmpty() && d->jobs.size() >= 4) error = "too_many_transfers";
     if (!error.isEmpty()) {
         TransferResult result; result.error = error; result.protocol = request.url.scheme();
-        QTimer::singleShot(0, this, [this, id, result] { emit finished(id, result); });
+        QTimer::singleShot(0, this, [this, id, result] { notifyFinished(*this, id, result); });
         return id;
     }
 #ifdef IIWEBSERVER_CURL
     auto job = std::make_shared<Job>();
     job->thread = QThread::create([this, id, request, job] {
-        job->result = perform(request, *job, [this, id](qint64 bytes, qint64 total) {
-            QMetaObject::invokeMethod(this, [this, id, bytes, total] { emit progress(id, bytes, total); }, Qt::QueuedConnection);
-        });
+        // A failed operation still reaches QThread::finished, which removes
+        // its admission slot before delivering exactly one terminal result.
+        try {
+            job->result = perform(request, *job, [this, id](qint64 bytes, qint64 total) {
+                QMetaObject::invokeMethod(this, [this, id, bytes, total] {
+                    try { emit progress(id, bytes, total); }
+                    catch (...) { qWarning("File transfer progress handler failed"); }
+                }, Qt::QueuedConnection);
+            });
+        } catch (...) {
+            job->result = {};
+            job->result.cancelled = job->cancelled;
+            job->result.error = job->result.cancelled ? QStringLiteral("cancelled") : QStringLiteral("transfer_failed");
+        }
     });
     connect(job->thread, &QThread::finished, this, [this, id, job] {
         d->jobs.remove(id);
         job->thread->deleteLater();
-        emit finished(id, job->result);
+        notifyFinished(*this, id, job->result);
     });
     d->jobs.insert(id, job);
     job->thread->start();

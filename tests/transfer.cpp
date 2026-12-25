@@ -13,6 +13,23 @@ using namespace iiWebServer;
 
 class TransferTests : public QObject {
 public:
+    // Reject two requests before any transport is opened. A receiver that
+    // throws while handling the first must not stop the second notification.
+    void failedReceiverDoesNotStopTransfers() {
+        FileTransfer transfer;
+        QStringList delivered;
+        connect(&transfer, &FileTransfer::finished, &transfer,
+                [&](const QString &id, const TransferResult &result) {
+            if (!result.ok && !result.error.isEmpty()) delivered.append(id);
+            if (delivered.size() == 1) throw 13;
+        });
+        const auto first = transfer.start({});
+        const auto second = transfer.start({});
+        try { QCoreApplication::sendPostedEvents(&transfer); }
+        catch (...) { throw std::runtime_error("transfer receiver escaped its event"); }
+        CTEST_COMPARE(delivered, (QStringList{first, second}));
+        CTEST_COMPARE(transfer.activeCount(), 0);
+    }
     void binaryRoundTripAndIntegrity();
     void failedDownloadPreservesDestination();
     void policyRejectsBeforeIO();
@@ -174,6 +191,7 @@ int main(int argc, char** argv)
     const bool offline = selection == "--offline";
     web_test::CTestRunner runner(offline ? std::string_view{} : selection);
     TransferTests tests;
+    runner.run("failedReceiverDoesNotStopTransfers", [&] { tests.failedReceiverDoesNotStopTransfers(); });
     runner.run("binaryRoundTripAndIntegrity", [&] { tests.binaryRoundTripAndIntegrity(); });
     runner.run("failedDownloadPreservesDestination", [&] { tests.failedDownloadPreservesDestination(); });
     if (!offline)
