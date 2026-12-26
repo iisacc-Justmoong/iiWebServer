@@ -29,6 +29,7 @@ public:
         catch (...) { throw std::runtime_error("transfer receiver escaped its event"); }
         CTEST_COMPARE(delivered, (QStringList{first, second}));
         CTEST_COMPARE(transfer.activeCount(), 0);
+        CTEST_COMPARE(transfer.callbackFailureCount(), quint64(1));
     }
     void binaryRoundTripAndIntegrity();
     void failedDownloadPreservesDestination();

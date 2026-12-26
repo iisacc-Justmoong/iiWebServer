@@ -16,6 +16,8 @@ struct IIWEBSERVER_EXPORT Principal {
     QString accountId;
     QDateTime expiresAt;
 };
+// Invoke completions on the relay owner thread. Only the first result for
+// this verification is consumed, including an exception before delivery.
 using AuthCompletion = std::function<void(Principal)>;
 // The trusted authority derives accountId from a credential, never from client JSON.
 using Authenticator = std::function<void(const QByteArray &, AuthCompletion)>;

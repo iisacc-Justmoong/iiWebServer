@@ -150,3 +150,16 @@ IIWEBSERVER_TEST_RCLONE="$PWD/resources/dependencies/protocol/rclone-v1.75.1-osx
 준비 스크립트는 고정 버전 rclone을 공식 HTTPS 배포에서 받아 SHA-256을 확인하고 `resources/dependencies/protocol/`에 테스트 의존성을 준비한다. 프로토콜 테스트는 명시적으로 실행할 때 임시 루트와 loopback 서버를 사용한다. 전역 패키지·실제 NAS 설정·클라우드 계정·유료 리소스를 변경하지 않는다. 공용 WAN, 실제 NAS 하드웨어, 클라우드 계정별 OAuth, 모바일 기기 실행은 별도의 검증이다.
 
 SMB2 통합 테스트는 Windows에서 SMBLibrary 고정 소스의 검사 전용 .NET 프로세스, Unix에서 Impacket 0.13.1 서버로 인증·업로드·다운로드·목록·삭제를 검사한다. 이 서버의 실험 구현에서 관측한 LOGOFF 세션 ID, 없는 파일의 CREATE 상태, EOF READ 오류 구조는 `tests/smb_fixture.py`에 명시한 보정으로 표준 응답에 맞춘다. SDK의 SMB 클라이언트는 수정하지 않는다. 이 결과가 모든 NAS 제조사·SMB3 암호화 조합을 검증했다는 의미는 아니다. [SMB2 LOGOFF 응답](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/0936b9c0-51a3-4e7f-8fdf-de008f2675ed)과 [Samba의 CREATE 검사](https://github.com/samba-team/samba/blob/master/source4/torture/smb2/create.c)를 기준으로 삼는다.
+
+## 전송 중 오류와 알림
+
+- 로컬 읽기·탐색과 쓰기 콜백은 예외를 libcurl 중단 값으로 변환한다. 결과의 `local_read_failed`, `local_write_failed`와 최종 공개 단계의 `local_commit_failed`로 실패 지점을 구분한다. 중간에 실패한 다운로드의 부분 파일을 목적지에 공개하지 않는다.
+- 백엔드 초기화가 실패하면 `backend_initialization_failed`를 반환한다. 진행 중 예기치 않은 워커 오류는 해당 전송의 `transfer_failed`가 된다. 이미 취소된 작업은 `cancelled` 상태를 유지한다. 요청을 종료할 때 헤더 목록과 전송 핸들을 회수한다.
+- 진행 알림은 데이터 전송과 분리한다. 진행이나 완료 수신자가 예외를 던져도 다른 전송은 계속 처리할 수 있다. 완료 여부와 바이트 수는 마지막 진행 알림 대신 해당 작업의 최종 결과에서 확인한다.
+
+---
+수정: Codex (GPT-6) · 2026-12-26 00:10 KST · 전송 콜백의 오류 코드와 작업별 취소 및 종료 처리를 기록한다.
+
+## 작성·변경 기록
+
+- 변경: Codex | 2026-12-26T00:10:52+09:00 | 전송 콜백의 오류 코드와 작업별 취소 및 종료 처리를 기록한다.

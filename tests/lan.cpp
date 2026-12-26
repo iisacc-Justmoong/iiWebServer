@@ -25,8 +25,50 @@ TlsConfiguration trustCertificate(const QString &fingerprint) {
 }
 class LanTests : public QObject {
 public:
+    // Explicit stops are observable even after a failed receiver. The
+    // destructor only reclaims resources and cannot notify a retired view.
+    void localStopIsSilentOnDestruction() {
+        int observed = 0;
+        {
+            LanPeer peer;
+            connect(&peer, &LanPeer::changed, this, [&] {
+                if (++observed == 1) throw 11;
+            });
+            peer.stop();
+            peer.stop();
+            CTEST_COMPARE(observed, 2);
+        }
+        CTEST_COMPARE(observed, 2);
+    }
+
     // Reentering from the old host's stop notification selects the newer
     // identity; the old start cannot install another listener afterwards.
+    // A synchronous file provider can close its host. Neither its result nor
+    // a later final pairing notification belongs to a replacement session.
+    void hostCallbackRetiresOnlyItsOwnSession() {
+        LanPeer host, client;
+        const auto listing = QJsonObject{{"ok", true}, {"entries", QJsonArray{}}};
+        CTEST_CHECK(host.startHost("desktop", "Test", [&](const auto &, const auto &) {
+            host.stop();
+            return listing;
+        }, {"127.0.0.1"}, Address::loopback()));
+        CTEST_CHECK(client.join(host.createOffer(), "phone", "Fixture"));
+        CTEST_WAIT_DEFAULT(!host.hosting());
+        CTEST_COMPARE(host.phase(), "idle");
+        client.stop();
+        CTEST_CHECK(host.startHost("desktop", "Next", [listing](const auto &, const auto &) {
+            return listing;
+        }, {"127.0.0.1"}, Address::loopback()));
+        bool stopped = false;
+        web_test::SignalRecorder paired(&client, &LanPeer::paired);
+        QObject::connect(&client, &LanPeer::changed, &client, [&] {
+            if (client.connected()) { stopped = true; client.stop(); }
+        });
+        CTEST_CHECK(client.join(host.createOffer(), "phone", "Fixture"));
+        CTEST_WAIT_DEFAULT(stopped);
+        CTEST_CHECK(!client.connected());
+        CTEST_COMPARE(paired.size(), 0);
+    }
     void hostStartPreservesReentrantNewerHost() {
         LanPeer host; bool armed = true, nestedStarted = false;
         const auto handler = [](const auto &, const auto &) { return QJsonObject{{"ok", true}, {"entries", QJsonArray()}}; };
@@ -287,6 +329,9 @@ int main(int argc, char** argv)
     const bool offline = selection == "--offline";
     web_test::CTestRunner runner(offline ? std::string_view{} : selection);
     LanTests tests;
+    runner.run("localStopIsSilentOnDestruction", [&] { tests.localStopIsSilentOnDestruction(); });
+    if (!offline)
+        runner.run("hostCallbackRetiresOnlyItsOwnSession", [&] { tests.hostCallbackRetiresOnlyItsOwnSession(); });
     if (!offline)
         runner.run("hostStartPreservesReentrantNewerHost", [&] { tests.hostStartPreservesReentrantNewerHost(); });
     if (!offline)

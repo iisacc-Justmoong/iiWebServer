@@ -65,6 +65,9 @@ public:
     QString start(const TransferRequest &request);
     void cancel(const QString &id);
     int activeCount() const;
+    // Owner-thread diagnostic. One count per interrupted direct delivery,
+    // without retaining request data or writing to an application-owned log.
+    [[nodiscard]] quint64 callbackFailureCount() const noexcept;
 signals:
     void progress(QString id, qint64 bytes, qint64 total);
     void finished(QString id, iiWebServer::TransferResult result);

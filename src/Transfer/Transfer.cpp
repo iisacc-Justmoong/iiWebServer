@@ -4,6 +4,7 @@
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QFileInfo>
 #include <QtCore/QHash>
+#include <QtCore/QPointer>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QScopeGuard>
 #include <QtCore/QThread>
@@ -20,13 +21,6 @@
 
 namespace iiWebServer {
 namespace {
-// One Qt delivery is independent of every other transfer. The job must
-// already be retired when a receiver can synchronously delete the owner.
-void notifyFinished(FileTransfer &owner, const QString &id, const TransferResult &result) noexcept {
-    try { emit owner.finished(id, result); }
-    catch (...) { qWarning("File transfer completion handler failed"); }
-}
-
 struct Job {
     std::atomic_bool cancelled{false};
     QThread *thread = nullptr;
@@ -300,7 +294,20 @@ TransferResult perform(const TransferRequest &r, Job &job, std::function<void(qi
 #endif
 } // namespace
 
-struct FileTransfer::Impl { QHash<QString, std::shared_ptr<Job>> jobs; };
+struct FileTransfer::Impl {
+    QHash<QString, std::shared_ptr<Job>> jobs;
+    quint64 callbackFailures = 0;
+
+    // A receiver may throw after deleting the transfer. Reporting through
+    // Qt logging here can itself raise SIGPIPE on a disconnected stderr.
+    // Do not touch either the receiver or the private state after deletion.
+    template<class Publish>
+    static void notify(FileTransfer *owner, Publish publish) noexcept {
+        const QPointer<FileTransfer> guard(owner);
+        try { publish(); }
+        catch (...) { if (guard) ++guard->d->callbackFailures; }
+    }
+};
 
 FileTransfer::FileTransfer(QObject *parent) : QObject(parent), d(std::make_unique<Impl>()) {
     qRegisterMetaType<TransferResult>();
@@ -370,7 +377,9 @@ QString FileTransfer::start(const TransferRequest &request) {
     if (error.isEmpty() && d->jobs.size() >= 4) error = "too_many_transfers";
     if (!error.isEmpty()) {
         TransferResult result; result.error = error; result.protocol = request.url.scheme();
-        QTimer::singleShot(0, this, [this, id, result] { notifyFinished(*this, id, result); });
+        QTimer::singleShot(0, this, [this, id, result] {
+            Impl::notify(this, [&] { emit finished(id, result); });
+        });
         return id;
     }
 #ifdef IIWEBSERVER_CURL
@@ -381,8 +390,7 @@ QString FileTransfer::start(const TransferRequest &request) {
         try {
             job->result = perform(request, *job, [this, id](qint64 bytes, qint64 total) {
                 QMetaObject::invokeMethod(this, [this, id, bytes, total] {
-                    try { emit progress(id, bytes, total); }
-                    catch (...) { qWarning("File transfer progress handler failed"); }
+                    Impl::notify(this, [&] { emit progress(id, bytes, total); });
                 }, Qt::QueuedConnection);
             });
         } catch (...) {
@@ -394,7 +402,7 @@ QString FileTransfer::start(const TransferRequest &request) {
     connect(job->thread, &QThread::finished, this, [this, id, job] {
         d->jobs.remove(id);
         job->thread->deleteLater();
-        notifyFinished(*this, id, job->result);
+        Impl::notify(this, [&] { emit finished(id, job->result); });
     });
     d->jobs.insert(id, job);
     job->thread->start();
@@ -403,5 +411,6 @@ QString FileTransfer::start(const TransferRequest &request) {
 }
 void FileTransfer::cancel(const QString &id) { if (const auto job = d->jobs.value(id)) job->cancelled = true; }
 int FileTransfer::activeCount() const { return int(d->jobs.size()); }
+quint64 FileTransfer::callbackFailureCount() const noexcept { return d->callbackFailures; }
 
 } // namespace iiWebServer

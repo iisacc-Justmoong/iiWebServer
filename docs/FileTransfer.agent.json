@@ -10,9 +10,9 @@
   },
   "source": {
     "path": "docs/FileTransfer.md",
-    "sha256": "bd33bc77dcd1ad100b7e89f70559fd5329c39fda44c02ee6d706d819cd030e52",
-    "bytes": 17873,
-    "line_count": 152,
+    "sha256": "a91db45b8bf8dcbfacb6ce54e39513141f72f46174ba5b63b40ceadd82158513",
+    "bytes": 19104,
+    "line_count": 165,
     "encoding": "utf-8",
     "language": "ko"
   },
@@ -70,10 +70,10 @@
     },
     {
       "id": "b000007",
+      "kind": "list",
       "start_line": 7,
       "end_line": 21,
       "raw": "- 방식: HTTP / HTTPS; 클라이언트: 다운로드, PUT 업로드; 자체 서버: 파일 제공; 구현: libcurl / rclone\n- 방식: WebDAV / WebDAVS; 클라이언트: 다운로드, PUT 업로드, PROPFIND 목록; 자체 서버: 읽기·쓰기, 표준 WebDAV 작업; 구현: libcurl / rclone\n- 방식: FTP; 클라이언트: 다운로드, 업로드, 목록; 자체 서버: 읽기·쓰기; 구현: libcurl / rclone\n- 방식: FTPS: 연결 시작부터 TLS; 클라이언트: 다운로드, 업로드, 목록; 자체 서버: 읽기·쓰기, 제어·데이터 TLS 필수; 구현: libcurl / pyftpdlib\n- 방식: FTPES: AUTH TLS; 클라이언트: 다운로드, 업로드, 목록; 자체 서버: 읽기·쓰기, 제어·데이터 TLS 필수; 구현: libcurl / pyftpdlib\n- 방식: SFTP; 클라이언트: 다운로드, 업로드, 목록; 자체 서버: 읽기·쓰기, SSH 호스트 키; 구현: libcurl / rclone\n- 방식: SCP; 클라이언트: 다운로드, 업로드; 자체 서버: 이 SDK의 서버에는 포함되지 않는다; 구현: libcurl\n- 방식: SMB / CIFS; 클라이언트: 구성된 NAS의 읽기·쓰기·목록; 자체 서버: Samba/OS 서버를 별도로 운영한다; 구현: rclone\n- 방식: S3 호환 저장소; 클라이언트: 객체·디렉터리 복사, 목록, 검증; HTTP SigV4 전송; 자체 서버: S3 API, SigV4 인증, 선택적 TLS; 구현: rclone / libcurl\n- 방식: NFSv3; 클라이언트: OS에 마운트된 경로를 로컬 파일로 사용; 자체 서버: 읽기·쓰기; 구현: rclone\n- 방식: Restic REST; 클라이언트: restic 표준 클라이언트가 접속; 자체 서버: 저장소 제공, 선택적 TLS; 구현: rclone\n- 방식: TFTP; 클라이언트: 다운로드, 업로드; 자체 서버: 포함되지 않는다; 구현: libcurl\n- 방식: Gopher / Gophers; 클라이언트: 바이너리 다운로드; 자체 서버: 포함되지 않는다; 구현: libcurl\n- 방식: 로컬 파일 / 마운트된 공유 폴더; 클라이언트: 다운로드, 업로드, 디렉터리 복사; 자체 서버: 위 서버들의 파일 루트로 사용; 구현: Qt / libcurl / rclone\n- 방식: 기존 Society 계정 기반 WS/WSS; 클라이언트: 기존 `Peer`, `LanPeer` API; 자체 서버: 기존 `RelayServer`, `Peer` API; 구현: iiNetwork WebSocket/TLS\n",
-      "kind": "list",
       "items": [
         {
           "marker": "-",
@@ -638,6 +638,111 @@
       "start_line": 152,
       "end_line": 152,
       "raw": "SMB2 통합 테스트는 Windows에서 SMBLibrary 고정 소스의 검사 전용 .NET 프로세스, Unix에서 Impacket 0.13.1 서버로 인증·업로드·다운로드·목록·삭제를 검사한다. 이 서버의 실험 구현에서 관측한 LOGOFF 세션 ID, 없는 파일의 CREATE 상태, EOF READ 오류 구조는 `tests/smb_fixture.py`에 명시한 보정으로 표준 응답에 맞춘다. SDK의 SMB 클라이언트는 수정하지 않는다. 이 결과가 모든 NAS 제조사·SMB3 암호화 조합을 검증했다는 의미는 아니다. [SMB2 LOGOFF 응답](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/0936b9c0-51a3-4e7f-8fdf-de008f2675ed)과 [Samba의 CREATE 검사](https://github.com/samba-team/samba/blob/master/source4/torture/smb2/create.c)를 기준으로 삼는다.\n"
+    },
+    {
+      "id": "b000074",
+      "kind": "blank",
+      "start_line": 153,
+      "end_line": 153,
+      "raw": "\n"
+    },
+    {
+      "id": "b000075",
+      "kind": "heading",
+      "start_line": 154,
+      "end_line": 154,
+      "raw": "## 전송 중 오류와 알림\n",
+      "level": 2,
+      "title": "전송 중 오류와 알림"
+    },
+    {
+      "id": "b000076",
+      "kind": "blank",
+      "start_line": 155,
+      "end_line": 155,
+      "raw": "\n"
+    },
+    {
+      "id": "b000077",
+      "kind": "list",
+      "start_line": 156,
+      "end_line": 158,
+      "raw": "- 로컬 읽기·탐색과 쓰기 콜백은 예외를 libcurl 중단 값으로 변환한다. 결과의 `local_read_failed`, `local_write_failed`와 최종 공개 단계의 `local_commit_failed`로 실패 지점을 구분한다. 중간에 실패한 다운로드의 부분 파일을 목적지에 공개하지 않는다.\n- 백엔드 초기화가 실패하면 `backend_initialization_failed`를 반환한다. 진행 중 예기치 않은 워커 오류는 해당 전송의 `transfer_failed`가 된다. 이미 취소된 작업은 `cancelled` 상태를 유지한다. 요청을 종료할 때 헤더 목록과 전송 핸들을 회수한다.\n- 진행 알림은 데이터 전송과 분리한다. 진행이나 완료 수신자가 예외를 던져도 다른 전송은 계속 처리할 수 있다. 완료 여부와 바이트 수는 마지막 진행 알림 대신 해당 작업의 최종 결과에서 확인한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "로컬 읽기·탐색과 쓰기 콜백은 예외를 libcurl 중단 값으로 변환한다. 결과의 `local_read_failed`, `local_write_failed`와 최종 공개 단계의 `local_commit_failed`로 실패 지점을 구분한다. 중간에 실패한 다운로드의 부분 파일을 목적지에 공개하지 않는다.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "백엔드 초기화가 실패하면 `backend_initialization_failed`를 반환한다. 진행 중 예기치 않은 워커 오류는 해당 전송의 `transfer_failed`가 된다. 이미 취소된 작업은 `cancelled` 상태를 유지한다. 요청을 종료할 때 헤더 목록과 전송 핸들을 회수한다.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "진행 알림은 데이터 전송과 분리한다. 진행이나 완료 수신자가 예외를 던져도 다른 전송은 계속 처리할 수 있다. 완료 여부와 바이트 수는 마지막 진행 알림 대신 해당 작업의 최종 결과에서 확인한다.",
+          "checked": null
+        }
+      ]
+    },
+    {
+      "id": "b000078",
+      "kind": "blank",
+      "start_line": 159,
+      "end_line": 159,
+      "raw": "\n"
+    },
+    {
+      "id": "b000079",
+      "kind": "thematic_break",
+      "start_line": 160,
+      "end_line": 160,
+      "raw": "---\n"
+    },
+    {
+      "id": "b000080",
+      "kind": "paragraph",
+      "start_line": 161,
+      "end_line": 161,
+      "raw": "수정: Codex (GPT-6) · 2026-12-26 00:10 KST · 전송 콜백의 오류 코드와 작업별 취소 및 종료 처리를 기록한다.\n"
+    },
+    {
+      "id": "b000081",
+      "kind": "blank",
+      "start_line": 162,
+      "end_line": 162,
+      "raw": "\n"
+    },
+    {
+      "id": "b000082",
+      "kind": "heading",
+      "start_line": 163,
+      "end_line": 163,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000083",
+      "kind": "blank",
+      "start_line": 164,
+      "end_line": 164,
+      "raw": "\n"
+    },
+    {
+      "id": "b000084",
+      "kind": "list",
+      "start_line": 165,
+      "end_line": 165,
+      "raw": "- 변경: Codex | 2026-12-26T00:10:52+09:00 | 전송 콜백의 오류 코드와 작업별 취소 및 종료 처리를 기록한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-26T00:10:52+09:00 | 전송 콜백의 오류 코드와 작업별 취소 및 종료 처리를 기록한다.",
+          "checked": null
+        }
+      ]
     }
   ],
   "outline": [
@@ -696,6 +801,22 @@
       "title": "의존성·빌드·검증",
       "anchor": "의존성빌드검증",
       "start_line": 131
+    },
+    {
+      "block_id": "b000075",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "전송 중 오류와 알림",
+      "anchor": "전송-중-오류와-알림",
+      "start_line": 154
+    },
+    {
+      "block_id": "b000082",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록",
+      "start_line": 163
     }
   ],
   "indexes": {
@@ -797,6 +918,13 @@
         "text": "SMB2 통합 테스트는 Windows에서 SMBLibrary 고정 소스의 검사 전용 .NET 프로세스, Unix에서 Impacket 0.13.1 서버로 인증·업로드·다운로드·목록·삭제를 검사한다. 이 서버의 실험 구현에서 관측한 LOGOFF 세션 ID, 없는 파일의 CREATE 상태, EOF READ 오류 구조는 `tests/smb_fixture.py`에 명시한 보정으로 표준 응답에 맞춘다. SDK의 SMB 클라이언트는 수정하지 않는다. 이 결과가 모든 NAS 제조사·SMB3 암호화 조합을 검증했다는 의미는 아니다. [SMB2 LOGOFF 응답](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/0936b9c0-51a3-4e7f-8fdf-de008f2675ed)과 [Samba의 CREATE 검사](https://github.com/samba-team/samba/blob/master/source4/torture/smb2/create.c)를 기준으로 삼는다.",
         "basis": "lexical_match",
         "context": "paragraph"
+      },
+      {
+        "block_id": "b000077",
+        "line": 156,
+        "text": "- 로컬 읽기·탐색과 쓰기 콜백은 예외를 libcurl 중단 값으로 변환한다. 결과의 `local_read_failed`, `local_write_failed`와 최종 공개 단계의 `local_commit_failed`로 실패 지점을 구분한다. 중간에 실패한 다운로드의 부분 파일을 목적지에 공개하지 않는다.",
+        "basis": "lexical_match",
+        "context": "list"
       }
     ],
     "commands": [

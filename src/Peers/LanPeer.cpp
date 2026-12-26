@@ -1,3 +1,4 @@
+#include "../Transport/Notification.h"
 #include "LanPeer.h"
 #include "Protocol.h"
 #ifdef IIWEBSERVER_LAN_HOST
@@ -95,9 +96,11 @@ public:
     QPointer<WebSocket> client;
     QHash<WebSocket *, Session> clients;
     QHash<QString, QDateTime> requests;
-    RequestHandler handler;
-    PairingSigner signer;
-    PairingVerifier verifier;
+    // A handler may synchronously tear down its own connection. Keep just
+    // the callable and its value arguments alive across the invocation.
+    std::shared_ptr<const RequestHandler> handler;
+    std::shared_ptr<const PairingSigner> signer;
+    std::shared_ptr<const PairingVerifier> verifier;
     QByteArray authentication;
     bool authenticated = false;
     LanLink offer, joining;
@@ -111,6 +114,25 @@ public:
     // an older operation is notifying it. Track these independently: creating
     // an offer is a normal reaction to a host-start notification.
     quint64 lifecycleRevision = 0, pairingRevision = 0;
+    // Every local provider failure belongs to this one request. Callback
+    // exceptions do not supply a proof or authorize a pairing.
+    QJsonObject handle(QString id, const QJsonObject &payload) const {
+        const auto active = handler;
+        try { if (active) return (*active)(id, payload); }
+        catch (...) {}
+        return protocol::error("host_error");
+    }
+    QJsonObject sign(const QByteArray &context) const {
+        const auto active = signer;
+        try { if (active) return (*active)(context); }
+        catch (...) {}
+        return {};
+    }
+    bool verify(const QByteArray &context, const QJsonObject &proof) const {
+        const auto active = verifier;
+        try { return active && (*active)(context, proof); }
+        catch (...) { return false; }
+    }
     explicit Private(LanPeer *owner) : q(owner) {
         timer.setParent(q); timer.setObjectName(QStringLiteral("LanPeer.deadline"));
         timer.setSingleShot(true); timer.setTimerType(Qt::PreciseTimer);
@@ -141,8 +163,12 @@ public:
         error = std::move(message); phase = "error"; qr.clear(); joining.code.clear(); clientPaired = false;
         if (client) { auto *socket = client.data(); client = nullptr; socket->disconnect(q); socket->abort(); socket->deleteLater(); }
         const auto pending = requests.keys(); requests.clear(); const QPointer<LanPeer> alive(q);
-        for (const auto &id : pending) { emit q->completed(id, protocol::error("connection_lost"), "local"); if (!alive) return; }
-        emit q->changed();
+        const auto revision = lifecycleRevision;
+        for (const auto &id : pending) {
+            detail::notifyReceiver([&] { emit q->completed(id, protocol::error("connection_lost"), "local"); });
+            if (!alive || revision != lifecycleRevision) return;
+        }
+        detail::notifyReceiver([&] { emit q->changed(); });
     }
     bool pinned(WebSocket *socket) const {
         return socket->peerCertificateFingerprint() == joining.fingerprint;
@@ -160,10 +186,13 @@ public:
             clientNonce = randomCode(); verificationCode = verification(joining, clientId, clientNonce);
             authenticated = false;
             authentication = authenticationContext(joining, clientId, clientNonce);
-            const auto proof = signer ? signer("client\n" + authentication) : QJsonObject{};
+            const QPointer<LanPeer> alive(q);
+            const auto proof = sign("client\n" + authentication);
+            if (!alive || client != socket) return;
             if ((signer || verifier) && (!signer || !verifier || proof.isEmpty())) { fail("Account authentication required."); return; }
             send(socket, {{"proof", proof}, {"type", "pair"}, {"host", joining.hostId}, {"code", joining.code}, {"peerId", clientId}, {"name", clientName}, {"nonce", clientNonce}, {"binary", 1}});
-            joining.code.clear(); emit q->changed();
+            if (!alive || client != socket) return;
+            joining.code.clear(); detail::notifyReceiver([&] { emit q->changed(); });
         });
         QObject::connect(socket, &WebSocket::textMessageReceived, q, [this](const QString &text) { clientMessage(parse(text)); });
         QObject::connect(socket, &WebSocket::binaryMessageReceived, q, [this, socket](const QByteArray &frame) {
@@ -179,14 +208,19 @@ public:
         connectDeadline = QDateTime::currentDateTimeUtc().addSecs(4); schedule(); socket->open(url);
     }
     void clientMessage(const QJsonObject &m) {
+        const QPointer<LanPeer> alive(q);
+        const auto source = client;
+        if (!source) return;
         const auto type = m.value("type").toString();
         if (type == "error") { fail(m.value("error").toString("Pairing failed. Scan a new QR code.")); return; }
         if ((type == "verify" || type == "ready") && (signer || verifier)) {
-            if (!verifier || !verifier("host\n" + authentication, m.value("proof").toObject())) { fail("Host account authentication failed."); return; }
+            const bool accepted = verify("host\n" + authentication, m.value("proof").toObject());
+            if (!alive || !source || source != client) return;
+            if (!accepted) { fail("Host account authentication failed."); return; }
             authenticated = true;
         }
         if (type == "verify" && phase == "verifying" && m.value("host").toString() == joining.hostId) {
-            phase = "confirming"; deadline = QDateTime::currentDateTimeUtc().addSecs(60); emit q->changed(); return;
+            phase = "confirming"; deadline = QDateTime::currentDateTimeUtc().addSecs(60); detail::notifyReceiver([&] { emit q->changed(); }); return;
         }
         if (type == "ready" && (phase == "verifying" || phase == "confirming") && m.value("host").toString() == joining.hostId) {
             phase = "verifying";
@@ -198,18 +232,30 @@ public:
             if ((signer || verifier) && !authenticated) { fail("Host account authentication required."); return; }
             clientPaired = true; phase = "paired"; peerName = m.value("name").toString();
             client->setProperty("iish.binary", m.value("binary") == 1);
-            emit q->changed(); emit q->paired(joining.hostId); return;
+            const auto host = joining.hostId;
+            detail::notifyReceiver([&] { emit q->changed(); });
+            if (alive && source && source == client && clientPaired) detail::notifyReceiver([&] { emit q->paired(host); });
+            return;
         }
         if (type == "response" && clientPaired) {
             const auto id = m.value("id").toString(); if (!requests.remove(id)) return;
-            emit q->completed(id, m.value("result").toObject(), "local"); return;
+            detail::notifyReceiver([&] { emit q->completed(id, m.value("result").toObject(), "local"); }); return;
         }
         fail("The desktop returned an invalid local pairing response.");
     }
     void hostMessage(WebSocket *socket, const QJsonObject &m) {
         if (!clients.contains(socket)) return;
-        const auto reject = [&](const QString &message) { send(socket, {{"type", "error"}, {"error", message}}); socket->close(); };
-        auto &session = clients[socket]; const auto type = m.value("type").toString();
+        const QPointer<LanPeer> alive(q);
+        const QPointer<WebSocket> source(socket);
+        const auto revision = lifecycleRevision;
+        const auto current = [&] { return alive && source && revision == lifecycleRevision && clients.contains(socket); };
+        const auto reject = [&](const QString &message) {
+            send(socket, {{"type", "error"}, {"error", message}});
+            if (current()) socket->close();
+        };
+        // Never keep a mutable QHash reference across callbacks or sends.
+        auto session = clients.value(socket);
+        const auto type = m.value("type").toString();
         if (type == "pair" && session.id.isEmpty()) {
             const auto id = m.value("peerId").toString(), name = m.value("name").toString();
             if (qr.isEmpty() || offer.expiresAt <= QDateTime::currentDateTimeUtc() || m.value("host").toString() != offer.hostId
@@ -219,51 +265,76 @@ public:
             }
             for (const auto &other : std::as_const(clients)) if (other.id == id) { reject("This device is already connected."); return; }
             session.authentication = authenticationContext(offer, id, m.value("nonce").toString());
-            if ((signer || verifier) && (!signer || !verifier || !hexToken(m.value("nonce").toString())
-                || !verifier("client\n" + session.authentication, m.value("proof").toObject()))) {
+            const bool denied = (signer || verifier) && (!signer || !verifier || !hexToken(m.value("nonce").toString())
+                || !verify("client\n" + session.authentication, m.value("proof").toObject()));
+            if (!current()) return;
+            if (denied) {
                 reject("Device account authentication failed."); return;
             }
-            const auto proof = signer ? signer("host\n" + session.authentication) : QJsonObject{};
+            const auto proof = sign("host\n" + session.authentication);
+            if (!current()) return;
             if (signer && proof.isEmpty()) { reject("Host account authentication expired."); return; }
             // Consume before opening Files or reporting success. No iisacc cookie is involved.
             verificationCode = expectedPeer.isEmpty() ? QString() : verification(offer, id, m.value("nonce").toString());
             session.binary = m.value("binary") == 1;
             offer.code.clear(); qr.clear(); session.id = id; session.name = name; session.deadline = QDateTime::currentDateTimeUtc().addSecs(expectedPeer.isEmpty() ? 15 : 60);
-            if (!expectedPeer.isEmpty()) {
-                session.awaitingApproval = true; phase = "confirming"; peerName = name;
-                send(socket, {{"proof", proof}, {"type", "verify"}, {"host", offer.hostId}}); emit q->changed(); return;
+            session.awaitingApproval = !expectedPeer.isEmpty();
+            clients[socket] = session;
+            if (session.awaitingApproval) {
+                phase = "confirming"; peerName = name;
+                send(socket, {{"proof", proof}, {"type", "verify"}, {"host", offer.hostId}});
+                if (current()) detail::notifyReceiver([&] { emit q->changed(); });
+                return;
             }
             phase = "verifying"; peerName = name;
-            QJsonObject files;
-            try { files = handler(id, {{"op", "list"}, {"path", ""}}); } catch (...) { files = protocol::error("host_error"); }
-            if (!files.value("ok").toBool() || !files.value("entries").isArray()) { error = "The desktop could not open its Files."; phase = "error"; reject(error); emit q->changed(); return; }
-            send(socket, {{"proof", proof}, {"type", "ready"}, {"host", offer.hostId}, {"files", files}}); emit q->changed(); return;
+            const auto files = handle(id, {{"op", "list"}, {"path", ""}});
+            if (!current()) return;
+            if (!files.value("ok").toBool() || !files.value("entries").isArray()) {
+                error = "The desktop could not open its Files."; phase = "error"; reject(error);
+            } else {
+                send(socket, {{"proof", proof}, {"type", "ready"}, {"host", offer.hostId}, {"files", files}});
+            }
+            if (current()) detail::notifyReceiver([&] { emit q->changed(); });
+            return;
         }
         if (type == "confirm" && !session.id.isEmpty() && !session.paired && !session.awaitingApproval && session.deadline > QDateTime::currentDateTimeUtc()) {
-            session.paired = true; phase = "paired";
+            clients[socket].paired = true; phase = "paired";
             send(socket, {{"type", "paired"}, {"host", offer.hostId}, {"name", offer.name}, {"binary", session.binary ? 1 : 0}});
+            if (!current()) return;
             socket->setProperty("iish.binary", session.binary);
-            emit q->changed(); emit q->paired(session.id); return;
+            detail::notifyReceiver([&] { emit q->changed(); });
+            if (current()) detail::notifyReceiver([&] { emit q->paired(session.id); });
+            return;
         }
         if (type == "request" && session.paired && identifier(m.value("id").toString()) && m.value("payload").isObject()) {
-            QJsonObject result;
-            try { result = handler(session.id, m.value("payload").toObject()); } catch (...) { result = protocol::error("host_error"); }
+            const auto result = handle(session.id, m.value("payload").toObject());
+            if (!current()) return;
             send(socket, {{"type", "response"}, {"id", m.value("id")}, {"result", result}}); return;
         }
         reject("Pair the device before requesting Files.");
     }
     void sweep() {
         const auto now = QDateTime::currentDateTimeUtc(); const QPointer<LanPeer> alive(q);
-        if (!qr.isEmpty() && offer.expiresAt <= now) { qr.clear(); offer.code.clear(); phase = "error"; error = "The QR code expired. Show a new code."; emit q->changed(); }
-        else if (!qr.isEmpty()) emit q->changed();
-        if (!alive) return;
-        for (auto *socket : clients.keys()) if (!clients.value(socket).paired && clients.value(socket).deadline <= now) { socket->close(); if (!alive) return; }
+        const auto revision = lifecycleRevision;
+        const auto current = [&] { return alive && revision == lifecycleRevision; };
+        if (!qr.isEmpty() && offer.expiresAt <= now) { qr.clear(); offer.code.clear(); phase = "error"; error = "The QR code expired. Show a new code."; detail::notifyReceiver([&] { emit q->changed(); }); }
+        else if (!qr.isEmpty()) detail::notifyReceiver([&] { emit q->changed(); });
+        if (!current()) return;
+        // A close can synchronously replace the host and remove other peers.
+        for (auto *socket : clients.keys()) {
+            if (!clients.contains(socket) || clients.value(socket).paired || clients.value(socket).deadline > now) continue;
+            socket->close();
+            if (!current()) return;
+        }
         if (client && !clientPaired) {
             if (deadline <= now) fail("Pairing timed out. Check the local network and scan a new QR code.");
             else if (!helloSent && connectDeadline <= now) openAddress();
-            if (!alive) return;
+            if (!current()) return;
         }
-        for (const auto &id : requests.keys()) if (requests.value(id) <= now) { requests.remove(id); emit q->completed(id, protocol::error("timeout"), "local"); if (!alive) return; }
+        for (const auto &id : requests.keys()) if (requests.value(id) <= now && requests.remove(id)) {
+            detail::notifyReceiver([&] { emit q->completed(id, protocol::error("timeout"), "local"); });
+            if (!current()) return;
+        }
     }
 };
 LanPeer::LanPeer(QObject *parent) : QObject(parent), d(std::make_unique<Private>(this)) {}
@@ -286,7 +357,7 @@ bool LanPeer::startHost(QString hostId, QString name, RequestHandler handler, QS
     if (!hasIdentity(tls)) { d->fail("Could not create the desktop TLS identity."); return false; }
     d->server = listener(bindAddress, 0, tls, d->error);
     if (!d->server) { d->fail(d->error); return false; }
-    d->handler = std::move(handler);
+    d->handler = std::make_shared<RequestHandler>(std::move(handler));
     d->offer = {addresses, d->server->serverPort(), std::move(hostId), std::move(name),
         certificateFingerprint(tls), {}, {}};
     connect(d->server.get(), &WebSocketServer::newConnection, this, [this] {
@@ -303,11 +374,11 @@ bool LanPeer::startHost(QString hostId, QString name, RequestHandler handler, QS
             connect(socket, &WebSocket::disconnected, this, [this, socket] {
                 const auto previous = d->clients.take(socket); socket->deleteLater();
                 if (!previous.id.isEmpty() && !previous.paired && d->phase == "verifying") { d->phase = "error"; d->error = "Pairing was interrupted. Show a new QR code."; }
-                emit changed();
+                detail::notifyReceiver([&] { emit changed(); });
             });
         }
     });
-    d->phase = "hosting"; emit changed();
+    d->phase = "hosting"; detail::notifyReceiver([&] { emit changed(); });
     return alive && revision == d->lifecycleRevision && !d->retiring;
 #endif
 }
@@ -321,7 +392,7 @@ QString LanPeer::createOffer(int lifetimeSeconds) {
     d->error.clear(); d->phase = "showing"; d->offer.code = randomCode();
     d->offer.expiresAt = QDateTime::currentDateTimeUtc().addSecs(lifetimeSeconds); d->qr = d->offer.encode();
     const auto offer = d->qr;
-    emit changed();
+    detail::notifyReceiver([&] { emit changed(); });
     return alive && lifecycle == d->lifecycleRevision && revision == d->pairingRevision && !d->retiring ? offer : QString{};
 }
 bool LanPeer::join(const QString &qr, QString peerId, QString name) {
@@ -337,15 +408,16 @@ bool LanPeer::join(const QString &qr, QString peerId, QString name) {
     d->deadline = QDateTime::currentDateTimeUtc().addSecs(15); d->addressIndex = 0;
     d->openAddress();
     if (!alive || revision != d->lifecycleRevision || d->retiring) return false;
-    emit changed();
+    detail::notifyReceiver([&] { emit changed(); });
     return alive && revision == d->lifecycleRevision && !d->retiring;
 }
 void LanPeer::cancelPairing() {
+    if (d->retiring) return;
     ++d->pairingRevision;
     d->qr.clear(); d->offer.code.clear(); d->expectedPeer.clear(); d->verificationCode.clear();
     for (auto *socket : d->clients.keys()) if (!d->clients.value(socket).paired) { socket->disconnect(this); d->clients.remove(socket); socket->abort(); socket->deleteLater(); }
     if (d->client && !d->clientPaired) { auto *socket = d->client.data(); d->client = nullptr; socket->disconnect(this); socket->abort(); socket->deleteLater(); }
-    d->phase = hosting() ? "hosting" : d->clientPaired ? "paired" : "idle"; d->error.clear(); emit changed();
+    d->phase = hosting() ? "hosting" : d->clientPaired ? "paired" : "idle"; d->error.clear(); detail::notifyReceiver([&] { emit changed(); });
 }
 void LanPeer::stop() {
     const QPointer<LanPeer> alive(this);
@@ -357,11 +429,14 @@ void LanPeer::stop() {
     d->clients.clear(); d->clientPaired = false; d->handler = {}; d->offer = {}; d->joining = {}; d->qr.clear(); d->error.clear(); d->peerName.clear();
     d->expectedPeer.clear(); d->verificationCode.clear(); d->clientNonce.clear();
     d->phase = "idle"; d->connectionError.clear(); const auto requests = d->requests.keys();
+    // A destructor must not call observers whose storage may already have
+    // expired. Explicit stop retains its normal completion and change events.
+    if (d->retiring) { d->requests.clear(); return; }
     for (const auto &id : requests) {
-        if (d->requests.remove(id)) emit completed(id, protocol::error("stopped"), "local");
+        if (d->requests.remove(id)) detail::notifyReceiver([&] { emit completed(id, protocol::error("stopped"), "local"); });
         if (!alive || revision != d->lifecycleRevision) return;
     }
-    d->stopping = false; emit changed();
+    d->stopping = false; detail::notifyReceiver([&] { emit changed(); });
 }
 void LanPeer::setPairingAuthentication(PairingSigner signer, PairingVerifier verifier) {
     if (d->retiring) return;
@@ -369,7 +444,8 @@ void LanPeer::setPairingAuthentication(PairingSigner signer, PairingVerifier ver
     const auto revision = d->lifecycleRevision + 1;
     stop();
     if (!alive || revision != d->lifecycleRevision || d->retiring) return;
-    d->signer = std::move(signer); d->verifier = std::move(verifier);
+    d->signer = signer ? std::make_shared<PairingSigner>(std::move(signer)) : nullptr;
+    d->verifier = verifier ? std::make_shared<PairingVerifier>(std::move(verifier)) : nullptr;
 }
 bool LanPeer::hosting() const { return bool(d->server); }
 QString LanPeer::createDeviceOffer(const QString &peerId, int lifetimeSeconds) {
@@ -385,16 +461,30 @@ bool LanPeer::confirmDevice() {
         auto &session = d->clients[socket];
         if (!session.awaitingApproval || session.deadline <= QDateTime::currentDateTimeUtc()) continue;
         session.awaitingApproval = false; session.deadline = QDateTime::currentDateTimeUtc().addSecs(15);
-        const auto proof = d->signer ? d->signer("host\n" + session.authentication) : QJsonObject{};
+        // Do not hold the session reference across arbitrary provider calls.
+        const auto id = session.id;
+        const QPointer<LanPeer> alive(this);
+        const QPointer<WebSocket> source(socket);
+        const auto revision = d->lifecycleRevision;
+        const auto current = [&] {
+            return alive && source && revision == d->lifecycleRevision && d->clients.contains(socket);
+        };
+        const auto proof = d->sign("host\n" + session.authentication);
+        if (!current()) return false;
         if (d->signer && proof.isEmpty()) { socket->close(); return false; }
-        QJsonObject files;
-        try { files = d->handler(session.id, {{"op", "list"}, {"path", ""}}); } catch (...) { files = protocol::error("host_error"); }
+        const auto files = d->handle(id, {{"op", "list"}, {"path", ""}});
+        if (!current()) return false;
         if (!files.value("ok").toBool() || !files.value("entries").isArray()) {
             d->error = "The desktop could not open its Files."; d->phase = "error";
-            send(socket, {{"type", "error"}, {"error", d->error}}); socket->close(); emit changed(); return false;
+            send(socket, {{"type", "error"}, {"error", d->error}});
+            if (current()) socket->close();
+            if (current()) detail::notifyReceiver([&] { emit changed(); });
+            return false;
         }
         d->phase = "verifying";
-        send(socket, {{"proof", proof}, {"type", "ready"}, {"host", d->offer.hostId}, {"files", files}}); emit changed(); return true;
+        if (!send(socket, {{"proof", proof}, {"type", "ready"}, {"host", d->offer.hostId}, {"files", files}}) || !current()) return false;
+        detail::notifyReceiver([&] { emit changed(); });
+        return current();
     }
     return false;
 }
@@ -419,13 +509,16 @@ QStringList LanPeer::pairedDeviceIds() const {
 QString LanPeer::request(const QString &host, const QJsonObject &payload) {
     const auto id = uuid();
     if (!d->clientPaired || host != d->joining.hostId || d->requests.size() >= 32 || QJsonDocument(payload).toJson(QJsonDocument::Compact).size() > WireLimit - 1024) {
-        QTimer::singleShot(0, this, [this, id] { emit completed(id, protocol::error("not_connected_or_busy"), "local"); }); return id;
+        QTimer::singleShot(0, this, [this, id] { detail::notifyReceiver([&] { emit completed(id, protocol::error("not_connected_or_busy"), "local"); }); }); return id;
     }
     d->requests.insert(id, QDateTime::currentDateTimeUtc().addSecs(15));
     d->schedule();
     QTimer::singleShot(0, this, [this, id, payload] {
         if (!d->requests.contains(id)) return;
-        if (!send(d->client, {{"type", "request"}, {"id", id}, {"payload", payload}})) d->fail("The local connection closed.");
+        const QPointer<LanPeer> alive(this);
+        const auto revision = d->lifecycleRevision;
+        if (!send(d->client, {{"type", "request"}, {"id", id}, {"payload", payload}})
+            && alive && revision == d->lifecycleRevision && d->requests.contains(id)) d->fail("The local connection closed.");
     });
     return id;
 }

@@ -1,3 +1,4 @@
+#include "Notification.h"
 #include "NetworkTransport.h"
 #include "RuntimePump.h"
 #include <iiNetwork/WebSocket.h>
@@ -65,10 +66,10 @@ struct WebSocket::Private : std::enable_shared_from_this<WebSocket::Private> {
         session.reset(); output.clear();
         const auto keep = shared_from_this();
         const QPointer<WebSocket> alive(owner);
-        if (alive && !error.isEmpty()) emit alive->errorOccurred();
+        if (alive && !error.isEmpty()) detail::notifyReceiver([&] { emit alive->errorOccurred(); });
         // An error observer may already have installed a replacement socket.
         // A disconnect from this retired instance must not tear it down.
-        if (alive && alive->d.get() == this && !notified) { notified = true; emit alive->disconnected(); }
+        if (alive && alive->d.get() == this && !notified) { notified = true; detail::notifyReceiver([&] { emit alive->disconnected(); }); }
     }
     void flush() {
         if (!session || !stream || !stream->is_connected()) return;
@@ -83,7 +84,7 @@ struct WebSocket::Private : std::enable_shared_from_this<WebSocket::Private> {
     }
     void opened() {
         if (!owner || state != net::SocketState::connecting) return;
-        state = net::SocketState::connected; deadline.stop(); emit owner->connected();
+        state = net::SocketState::connected; deadline.stop(); detail::notifyReceiver([&] { emit owner->connected(); });
     }
     void receive(std::string bytes) {
         if (!session || !owner) return;
@@ -98,8 +99,8 @@ struct WebSocket::Private : std::enable_shared_from_this<WebSocket::Private> {
                 // A peer may send its first frame in the same TCP read.
                 if (session) receive({});
             } else if (event.kind == net::WebSocketEventKind::opened) opened();
-            else if (event.kind == net::WebSocketEventKind::text) emit owner->textMessageReceived(QString::fromUtf8(event.payload));
-            else if (event.kind == net::WebSocketEventKind::binary) emit owner->binaryMessageReceived(QByteArray(event.payload.data(), event.payload.size()));
+            else if (event.kind == net::WebSocketEventKind::text) detail::notifyReceiver([&] { emit owner->textMessageReceived(QString::fromUtf8(event.payload)); });
+            else if (event.kind == net::WebSocketEventKind::binary) detail::notifyReceiver([&] { emit owner->binaryMessageReceived(QByteArray(event.payload.data(), event.payload.size())); });
             else if (event.kind == net::WebSocketEventKind::closed) {
                 state = net::SocketState::closing; flush();
                 if (owner) deadline.start(1000);
@@ -272,7 +273,7 @@ struct WebSocketServer::Private {
         p->session.emplace(std::move(*session)); p->stream = std::move(stream);
         handshakes.append(socket);
         QObject::connect(socket, &WebSocket::connected, owner, [this, socket] {
-            handshakes.removeAll(socket); pending.push_back(socket); emit owner->newConnection();
+            handshakes.removeAll(socket); pending.push_back(socket); detail::notifyReceiver([&] { emit owner->newConnection(); });
         });
         QObject::connect(socket, &WebSocket::disconnected, owner, [this, socket] {
             handshakes.removeAll(socket);

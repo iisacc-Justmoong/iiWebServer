@@ -26,8 +26,10 @@ public:
     struct Offer { QPointer<WebSocket> host; QString request; QDateTime expires; };
     struct Pair { QPointer<WebSocket> host, client; QString hostRequest, clientRequest; QDateTime expires; };
     RelayServer *q;
-    Authenticator auth;
-    DeviceAuthenticator deviceAuth;
+    // A provider may release its relay during a synchronous completion. Keep
+    // the active callable alive without extending the relay's lifetime.
+    std::shared_ptr<const Authenticator> auth;
+    std::shared_ptr<const DeviceAuthenticator> deviceAuth;
     std::unique_ptr<WebSocketServer> server;
     QHash<WebSocket *, Session> sessions;
     QHash<QString, Route> routes;
@@ -36,7 +38,8 @@ public:
     QTimer timer, heartbeat;
     QString error;
     bool running = false;
-    explicit Private(RelayServer *owner, Authenticator a) : q(owner), auth(std::move(a)) {
+    explicit Private(RelayServer *owner, Authenticator a) : q(owner) {
+        if (a) auth = std::make_shared<Authenticator>(std::move(a));
         timer.setParent(q); timer.setObjectName(QStringLiteral("RelayServer.deadline"));
         timer.setSingleShot(true); timer.setTimerType(Qt::PreciseTimer);
         heartbeat.setParent(q); heartbeat.setObjectName(QStringLiteral("RelayServer.heartbeat")); heartbeat.setInterval(500);
@@ -209,8 +212,11 @@ public:
             if (session.authenticating || credential.isEmpty() || credential.size() > 16384 || (!auth && !deviceAuth)) { s->close(); return; }
             session.authenticating = true;
             const QPointer<RelayServer> owner(q); const QPointer<WebSocket> socket(s);
-            const auto complete = [this, owner, socket](Principal p, const QString &device) {
-                if (!owner || !socket || !sessions.contains(socket)) return;
+            // Every completion copy belongs to one attempt on the owner
+            // thread. A late duplicate cannot alter a later attempt.
+            const auto delivered = std::make_shared<bool>(false);
+            const auto complete = [this, owner, socket, delivered](Principal p, const QString &device) {
+                if (std::exchange(*delivered, true) || !owner || !socket || !sessions.contains(socket)) return;
                 auto &state = sessions[socket]; state.authenticating = false;
                 if (!live(p) || (!state.principal.accountId.isEmpty() && p.accountId != state.principal.accountId)
                     || (deviceAuth && (!identifier(device) || (!state.verifiedDevice.isEmpty() && state.verifiedDevice != device)
@@ -227,8 +233,17 @@ public:
                 send(socket, result);
                 if (owner) schedule();
             };
-            if (deviceAuth) deviceAuth(credential, [complete](DevicePrincipal result) { complete(result.account, result.deviceId); });
-            else auth(credential, [complete](Principal result) { complete(result, {}); });
+            try {
+                if (const auto verify = deviceAuth) {
+                    (*verify)(credential, [complete](DevicePrincipal result) { complete(result.account, result.deviceId); });
+                } else {
+                    const auto verifyAccount = auth;
+                    (*verifyAccount)(credential, [complete](Principal result) { complete(result, {}); });
+                }
+            } catch (...) {
+                // A failure before a result follows the normal rejection path.
+                complete({}, {});
+            }
             return;
         }
         if (!active(s)) { s->close(1008, "Authentication required"); return; }
@@ -309,7 +324,9 @@ public:
 };
 RelayServer::RelayServer(Authenticator auth, QObject *parent) : QObject(parent), d(std::make_unique<Private>(this, std::move(auth))) {}
 RelayServer::RelayServer(DeviceAuthenticator auth, DeviceBinding, QObject *parent)
-    : QObject(parent), d(std::make_unique<Private>(this, Authenticator{})) { d->deviceAuth = std::move(auth); }
+    : QObject(parent), d(std::make_unique<Private>(this, Authenticator{})) {
+    if (auth) d->deviceAuth = std::make_shared<DeviceAuthenticator>(std::move(auth));
+}
 RelayServer::~RelayServer() { stop(); }
 bool RelayServer::listen(const Address &address, quint16 port, const TlsConfiguration &tls) {
     stop(); d->error.clear();

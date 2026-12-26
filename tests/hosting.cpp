@@ -47,8 +47,54 @@ QJsonObject reply(Peer &client, const QString &target, const QJsonObject &payloa
 
 class HostingTests : public QObject {
 public:
+    // A faulty direct observer cannot suppress the next independent signal.
+    // Destruction must never replay a stop into an owner that is unwinding.
+    void stopAndTransportFailuresStayLocal() {
+        int states = 0, peers = 0, errors = 0, disconnects = 0;
+        {
+            Peer client;
+            connect(&client, &Peer::stateChanged, this, [&] { if (++states == 1) throw 12; });
+            connect(&client, &Peer::peersChanged, this, [&] { ++peers; });
+            client.stop();
+            client.stop();
+            CTEST_COMPARE(states, 2);
+            CTEST_COMPARE(peers, 2);
+        }
+        CTEST_COMPARE(states, 2);
+        CTEST_COMPARE(peers, 2);
+        WebSocket socket;
+        connect(&socket, &WebSocket::errorOccurred, this, [&] { ++errors; throw 13; });
+        connect(&socket, &WebSocket::disconnected, this, [&] { ++disconnects; });
+        socket.open(QUrl("invalid://first"));
+        CTEST_WAIT_DEFAULT(errors == 1 && disconnects == 1);
+        socket.open(QUrl("invalid://second"));
+        CTEST_WAIT_DEFAULT(errors == 2 && disconnects == 2);
+    }
+
     // A policy change made by a direct stop observer cancels the older start.
     // Requiring binding again must still reject an account-only relay.
+    // The relay must reject one failed operation, then accept a fresh one.
+    // A duplicate completion or a throw after success cannot revoke the result.
+    void verifierFailureIsConfinedToItsRequest() {
+        int calls = 0;
+        RelayServer relay([&](const QByteArray &, AuthCompletion done) {
+            if (++calls == 1) throw 1;
+            done({"fixture", QDateTime::currentDateTimeUtc().addSecs(60)});
+            done({});
+            throw 2;
+        });
+        CTEST_CHECK(relay.listen(Address::loopback()));
+        Peer failed, next;
+        auto config = options(relay.port(), "fixture-client");
+        config.localEnabled = false; config.hostFiles = false;
+        CTEST_CHECK(failed.start(config));
+        CTEST_WAIT_DEFAULT(!failed.errorString().isEmpty());
+        CTEST_CHECK(!failed.isReady());
+        failed.stop();
+        CTEST_CHECK(next.start(config));
+        CTEST_WAIT_DEFAULT(next.isReady());
+        CTEST_COMPARE(calls, 2);
+    }
     void bindingPolicyChangeSupersedesOlderPeerStart() {
         RelayServer relay(accounts()); CTEST_CHECK(relay.listen(Address::loopback()));
         Peer client; CTEST_CHECK(client.requireDeviceBinding(true));
@@ -670,6 +716,9 @@ int main(int argc, char** argv)
     const bool offline = selection == "--offline";
     web_test::CTestRunner runner(offline ? std::string_view{} : selection);
     HostingTests tests;
+    runner.run("stopAndTransportFailuresStayLocal", [&] { tests.stopAndTransportFailuresStayLocal(); });
+    if (!offline)
+        runner.run("verifierFailureIsConfinedToItsRequest", [&] { tests.verifierFailureIsConfinedToItsRequest(); });
     if (!offline)
         runner.run("bindingPolicyChangeSupersedesOlderPeerStart", [&] { tests.bindingPolicyChangeSupersedesOlderPeerStart(); });
     if (!offline)

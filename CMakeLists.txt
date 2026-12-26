@@ -156,7 +156,8 @@ foreach(_header IN LISTS _compat_public_headers)
         CONTENT "#pragma once\n#include \"${_header}\"\n")
 endforeach()
 add_library(iiWebServer src/Compatibility/iiWebServer.h src/Compatibility/iiWebServer.cpp src/Peers/WebServer.h src/Compatibility/iiWebServerExport.h
-    src/Transport/NetworkTransport.h src/Transport/NetworkTransport.cpp src/Transport/NetworkTypes.h src/Transport/RuntimePump.h src/Transport/RuntimePump.cpp
+    src/Transport/NetworkTransport.h src/Transport/NetworkTransport.cpp src/Transport/NetworkTypes.h src/Transport/Notification.h
+    src/Transport/RuntimePump.h src/Transport/RuntimePump.cpp
     src/Protocol/Protocol.h src/Protocol/BinaryFrame.h src/Peers/SessionAuthenticator.cpp src/Peers/SessionResponse.cpp src/Peers/SessionResponse.h src/Peers/RelayServer.cpp src/Peers/Peer.cpp src/FileSharing/FileShare.cpp src/Peers/PairingLink.cpp src/Peers/PairingLink.h src/Peers/LanPeer.cpp src/Peers/LanPeer.h
     src/Transfer/Transfer.h src/Transfer/Transfer.cpp src/Storage/StorageBridge.h src/Storage/StorageBridge.cpp
     src/Hosting/HostPolicy.h src/Hosting/HostPolicy.cpp src/Hosting/HostPolicyC.h src/Hosting/HostPolicyC.cpp
@@ -295,7 +296,8 @@ if(BUILD_TESTING)
     web_resource_test(iiWebServer.lan -- "$<TARGET_FILE:iiWebServerLanTests>")
     web_resource_test(iiWebServer.lan_offline -- "$<TARGET_FILE:iiWebServerLanTests>" --offline)
     foreach(_case hostStartPreservesReentrantNewerHost offerDuringHostNotificationKeepsStartSuccessful
-                  offerPreservesReentrantNewerOffer hostStartAllowsDestructionDuringStop)
+                  offerPreservesReentrantNewerOffer hostStartAllowsDestructionDuringStop localStopIsSilentOnDestruction
+                  hostCallbackRetiresOnlyItsOwnSession)
         web_resource_test("iiWebServer.lan_reentrancy.${_case}" -- "$<TARGET_FILE:iiWebServerLanTests>" "${_case}")
     endforeach()
     set_tests_properties(iiWebServer.lan PROPERTIES TIMEOUT 45)
@@ -310,7 +312,8 @@ if(BUILD_TESTING)
     foreach(_case peerStartPreservesReentrantNewerClient peerStopPreservesSessionStartedByCompletion
                   peerStartAllowsDestructionDuringStop socketReopenPreservesNewerEndpoint
                   socketReopenHonoursAbortDuringDisconnect socketErrorDoesNotDisconnectReplacement
-                  bindingPolicyChangeSupersedesOlderPeerStart unchangedBindingPolicyKeepsPeerStart)
+                  bindingPolicyChangeSupersedesOlderPeerStart unchangedBindingPolicyKeepsPeerStart
+                  stopAndTransportFailuresStayLocal verifierFailureIsConfinedToItsRequest)
         web_resource_test("iiWebServer.peer_reentrancy.${_case}" -- "$<TARGET_FILE:iiWebServerTests>" "${_case}")
     endforeach()
     web_resource_test(iiWebServer.device_bound_client_sessions -- "$<TARGET_FILE:iiWebServerTests>" deviceBoundRelayKeepsConcurrentClientSessionsIndependent)
@@ -345,6 +348,12 @@ if(BUILD_TESTING)
     target_link_libraries(iiWebServerTransferTests PRIVATE iiWebServer::iiWebServer)
     web_resource_test(iiWebServer.transfer -- "$<TARGET_FILE:iiWebServerTransferTests>")
     web_resource_test(iiWebServer.transfer_events -- "$<TARGET_FILE:iiWebServerTransferTests>" failedReceiverDoesNotStopTransfers)
+    if(UNIX)
+        # The test subprocess alone inherits the broken diagnostic channel.
+        web_resource_test(iiWebServer.transfer_closed_diagnostics -- "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/closed_transfer_diagnostics.py" "$<TARGET_FILE:iiWebServerTransferTests>")
+        set_tests_properties(iiWebServer.transfer_closed_diagnostics PROPERTIES TIMEOUT 45)
+    endif()
     web_resource_test(iiWebServer.transfer_offline -- "$<TARGET_FILE:iiWebServerTransferTests>" --offline)
     set_tests_properties(iiWebServer.transfer iiWebServer.transfer_offline PROPERTIES SKIP_RETURN_CODE 77)
     set_tests_properties(iiWebServer.transfer_offline PROPERTIES TIMEOUT 45)
