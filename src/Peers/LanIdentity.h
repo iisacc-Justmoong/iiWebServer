@@ -1,6 +1,8 @@
 #pragma once
+#include <string>
+#include <vector>
+
 #include "NetworkTypes.h"
-#include <QStringList>
 namespace iiWebServer {
-TlsConfiguration createLanIdentity(const QStringList &addresses);
+TlsConfiguration createLanIdentity(const std::vector<std::string> &addresses);
 }

@@ -1,42 +1,37 @@
 #pragma once
-
-#include "QtEventWait.h"
-#include <QObject>
-#include <QList>
-#include <QVariant>
-#include <type_traits>
-#include <utility>
+#include "EventWait.h"
+#include <tuple>
+#include <vector>
+#include <stdexcept>
 
 namespace web_test {
-template <typename Signature> class SignalRecorder;
-
-template <typename Sender, typename... Args>
-class SignalRecorder<void (Sender::*)(Args...)> final {
+/// Record owned values so tests can inspect notifications after the source
+/// has retired. A destroyed recorder stops observing synchronously.
+template<class Signature> class SignalRecorder;
+template<class Sender,class... Args>
+class SignalRecorder<ii::runtime::Event<Args...> Sender::*> final {
+    using Row=std::tuple<Args...>;
+    std::vector<Row> rows;
+    ii::runtime::CallbackScope receiver;
+    static auto& loop(Sender* sender) {
+        if (!sender) throw std::runtime_error("Missing event sender");
+        return sender->callbacks.events;
+    }
 public:
-    using Signal = void (Sender::*)(Args...);
-    template <typename Object>
-    SignalRecorder(Object* sender, Signal signal)
-    {
-        if (!QObject::connect(sender, signal, &receiver_, [this](Args... args) {
-            rows_.append(QVariantList{QVariant::fromValue(std::decay_t<Args>(args))...});
-        })) throw std::runtime_error("Failed to connect signal recorder");
+    SignalRecorder(Sender* sender, ii::runtime::Event<Args...> Sender::* event) : receiver(loop(sender)) {
+        (sender->*event).subscribe(receiver,[this](const Args&... args){rows.emplace_back(args...);});
     }
-    [[nodiscard]] int size() const { return rows_.size(); }
-    [[nodiscard]] int count() const { return rows_.size(); }
-    [[nodiscard]] bool isEmpty() const { return rows_.isEmpty(); }
-    [[nodiscard]] const QVariantList& operator[](int index) const { return rows_.at(index); }
-    [[nodiscard]] auto begin() const { return rows_.cbegin(); }
-    [[nodiscard]] auto end() const { return rows_.cend(); }
-    bool wait(int timeoutMs = 5000)
-    {
-        const int before = size();
-        return web_test::waitFor([&] { return size() > before; }, timeoutMs);
+    int size() const {return int(rows.size());}
+    int count() const {return size();}
+    bool empty() const {return rows.empty();}
+    auto begin() const {return rows.begin();}
+    auto end() const {return rows.end();}
+    const Row& operator[](std::size_t i) const {return rows.at(i);}
+    bool wait(int timeout=5000) {
+        const auto before=size();
+        return waitFor(receiver.events,[&]{return size()>before;},timeout);
     }
-private:
-    QList<QVariantList> rows_;
-    QObject receiver_;
 };
-
-template <typename Object, typename Sender, typename... Args>
-SignalRecorder(Object*, void (Sender::*)(Args...)) -> SignalRecorder<void (Sender::*)(Args...)>;
-} // namespace web_test
+template<class Sender,class... Args>
+SignalRecorder(Sender*,ii::runtime::Event<Args...> Sender::*) -> SignalRecorder<ii::runtime::Event<Args...> Sender::*>;
+}

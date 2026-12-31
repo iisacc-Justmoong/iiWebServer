@@ -1,14 +1,15 @@
 #pragma once
+#include <string>
+
 
 #include <iiWebServer/HttpServer.h>
 
-#include <QtCore/QString>
 #include "iiWebServerExport.h"
 
 namespace iiWebServer {
 
-/// Compatibility greeting for existing consumers.
-[[nodiscard]] IIWEBSERVER_EXPORT QString helloWorld();
+/// Minimal consumer linkage check.
+[[nodiscard]] IIWEBSERVER_EXPORT std::string helloWorld();
 
 } // namespace iiWebServer
 

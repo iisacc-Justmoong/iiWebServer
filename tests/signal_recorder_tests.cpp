@@ -1,53 +1,50 @@
+#include <string>
+#include <iiSDKCore/Runtime/Callbacks.h>
 #include "CTestSupport.h"
 #include "SignalRecorder.h"
-#include <QCoreApplication>
-#include <QTimer>
 
-struct CustomPayload { int number; QString text; };
-Q_DECLARE_METATYPE(CustomPayload)
+struct CustomPayload { int number; std::string text; };
 
-class SignalFixture final : public QObject {
-    Q_OBJECT
-signals:
-    void event(QString name, bool accepted);
-    void custom(CustomPayload payload);
+struct SignalFixture final {
+    ii::runtime::EventLoop loop;
+    ii::runtime::CallbackScope callbacks{loop};
+    ii::runtime::Event<std::string,bool> event;
+    ii::runtime::Event<CustomPayload> custom;
 };
-
 int main(int argc, char** argv)
 {
-    QCoreApplication application(argc, argv);
     web_test::CTestRunner runner;
     runner.run("capturesArgumentsAndWaitsForTheNextSignal", [] {
         SignalFixture sender;
         web_test::SignalRecorder records(&sender, &SignalFixture::event);
-        emit sender.event("first", true);
+        sender.event.publish("first", true);
         CTEST_COMPARE(records.size(), 1);
-        CTEST_COMPARE(records[0][0].toString(), QString("first"));
-        CTEST_CHECK(records[0][1].toBool());
-        QTimer::singleShot(0, [&] { emit sender.event("second", false); });
+        CTEST_COMPARE(std::get<0>(records[0]), std::string("first"));
+        CTEST_CHECK(std::get<1>(records[0]));
+        (void)sender.loop.post([&] { sender.event.publish("second", false); });
         CTEST_CHECK(records.wait(1000));
         CTEST_COMPARE(records.size(), 2);
-        CTEST_COMPARE(records[1][0].toString(), QString("second"));
-        CTEST_CHECK(!records[1][1].toBool());
+        CTEST_COMPARE(std::get<0>(records[1]), std::string("second"));
+        CTEST_CHECK(!std::get<1>(records[1]));
         CTEST_CHECK(!records.wait(0));
     });
     runner.run("preservesCustomPayload", [] {
         SignalFixture sender;
         web_test::SignalRecorder records(&sender, &SignalFixture::custom);
-        emit sender.custom({42, QStringLiteral("payload")});
+        sender.custom.publish({42, "payload"});
         CTEST_COMPARE(records.size(), 1);
-        const auto payload = qvariant_cast<CustomPayload>(records[0][0]);
+        const auto payload = std::get<0>(records[0]);
         CTEST_COMPARE(payload.number, 42);
-        CTEST_COMPARE(payload.text, QStringLiteral("payload"));
+        CTEST_COMPARE(payload.text, std::string("payload"));
     });
     runner.run("disconnectsWhenRecorderIsDestroyed", [] {
         SignalFixture sender;
         {
             web_test::SignalRecorder records(&sender, &SignalFixture::event);
-            emit sender.event("first", true);
+            sender.event.publish("first", true);
             CTEST_COMPARE(records.count(), 1);
         }
-        emit sender.event("after", true);
+        sender.event.publish("after", true);
     });
     runner.run("rejectsMissingSender", [] {
         SignalFixture* sender = nullptr;
@@ -55,4 +52,4 @@ int main(int argc, char** argv)
     });
     return runner.result();
 }
-#include "signal_recorder_tests.moc"
+

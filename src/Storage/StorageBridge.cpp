@@ -1,19 +1,29 @@
+#include <iiJson/Document.h>
+#include <string>
+#include <string_view>
+#include <map>
+#include <cstdint>
+#include <regex>
+#include <filesystem>
+#include <iiSDKCore/Runtime/Callbacks.h>
 #include "StorageBridge.h"
-#include <QtCore/QTimer>
-#include <QtCore/QUuid>
+#include <FileOperations.h>
+#include <iiSDKCore/Process/Process.h>
+#include <iiSDKCore/Core/Text/Encoding.h>
+#include <iiSDKCore/Core/Text/Utf8.h>
+#include <thread>
+#include <chrono>
+#include <random>
+#include <cstdlib>
+#include <vector>
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#include <csignal>
+#endif
 #ifdef IIWEBSERVER_STORAGE_PROCESS
-#include <QtCore/QDir>
-#include <QtCore/QFile>
-#include <QtCore/QFileInfo>
-#include <QtCore/QHash>
-#include <QtCore/QJsonArray>
-#include <QtCore/QJsonDocument>
-#include <QtCore/QJsonObject>
-#include <QtCore/QProcess>
-#include <QtCore/QProcessEnvironment>
-#include <QtCore/QRegularExpression>
-#include <QtCore/QStandardPaths>
-#ifdef Q_OS_WIN
+#ifdef _WIN32
 #include <windows.h>
 #include <aclapi.h>
 #undef CopyFile
@@ -21,18 +31,41 @@
 
 namespace iiWebServer {
 namespace {
-bool privatePath(const QString &path, bool directory) {
-    const QFileInfo f(path);
-    if (!f.isAbsolute() || f.isSymLink() || f.canonicalFilePath() != QDir::cleanPath(path)
-        || (directory ? !f.isDir() : !f.isFile())) return false;
-#ifdef Q_OS_UNIX
-    const auto other = QFile::ReadGroup | QFile::WriteGroup | QFile::ExeGroup | QFile::ReadOther | QFile::WriteOther | QFile::ExeOther;
-    if (f.permissions() & other) return false;
-#elif defined(Q_OS_WIN)
+namespace fs = std::filesystem;
+namespace fio = iiFileProvider::fsio;
+namespace proc = ii::process;
+using namespace std::chrono_literals;
+
+/// Do not pass raw backend diagnostics or inherited secret variables through
+/// this interface. The absolute executable, working directory and credentials
+/// are selected before handing the request to the owned worker.
+bool regular(const std::string& path, bool execute = false) {
+    if (path.empty() || path.contains('\0') || !ii::core::valid_utf8(path)) return false;
+    const auto native=fio::path(path);
+    std::error_code ec;
+    if (!native.is_absolute() || !fs::is_regular_file(native,ec)) return false;
+#ifdef _WIN32
+    return ::_waccess(native.c_str(),4)==0 && (!execute || ii::core::ascii_lower(fio::text(native.extension()))==".exe");
+#else
+    return ::access(native.c_str(),execute?X_OK:R_OK)==0;
+#endif
+}
+
+bool privatePath(const std::string &path,bool directory) {
+    if (path.empty() || path.contains('\0') || !ii::core::valid_utf8(path)) return false;
+    const auto nativePath=fio::path(path);
+    std::error_code ec;
+    if (!nativePath.is_absolute() || !fio::ordinary(nativePath,directory)
+        || fs::canonical(nativePath,ec)!=nativePath.lexically_normal() || ec) return false;
+#ifndef _WIN32
+    const auto permissions=fs::status(nativePath,ec).permissions();
+    const auto other=fs::perms::group_all|fs::perms::others_all;
+    if (ec || (permissions&other)!=fs::perms::none || ::access(nativePath.c_str(),R_OK)!=0) return false;
+#else
     PACL dacl = nullptr;
     PSECURITY_DESCRIPTOR descriptor = nullptr;
-    const auto native = QDir::toNativeSeparators(f.absoluteFilePath());
-    if (GetNamedSecurityInfoW(reinterpret_cast<LPWSTR>(const_cast<ushort *>(native.utf16())), SE_FILE_OBJECT,
+    auto native = nativePath.wstring();
+    if (GetNamedSecurityInfoW(native.data(), SE_FILE_OBJECT,
             DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl, nullptr, &descriptor) != ERROR_SUCCESS)
         return false;
     bool restricted = dacl != nullptr;
@@ -49,94 +82,135 @@ bool privatePath(const QString &path, bool directory) {
     LocalFree(descriptor);
     if (!restricted) return false;
 #endif
-    return f.isReadable();
+    return true;
 }
-QString executable(const StorageBridgeOptions &o) {
-    if (o.executable.isEmpty()) return QStandardPaths::findExecutable("rclone");
-    const QFileInfo f(o.executable);
-    return f.isAbsolute() && f.isFile() && f.isExecutable() ? f.absoluteFilePath() : QString();
-}
-QString validateBackend(const StorageBridgeOptions &o, bool requireRclone = true) {
-#if defined(Q_OS_IOS) || defined(Q_OS_ANDROID)
-    Q_UNUSED(o)
-    return "external_backend_unavailable_on_mobile";
+std::string executable(const StorageBridgeOptions& o) {
+    if (!o.executable.empty()) return regular(o.executable,true)?o.executable:std::string{};
+    const auto env=proc::current_environment();
+    if (!env || !env->contains("PATH")) return {};
+#ifdef _WIN32
+    constexpr auto separator=';';
+    constexpr auto file="rclone.exe";
 #else
-    if (requireRclone && executable(o).isEmpty()) return "backend_unavailable";
+    constexpr auto separator=':';
+    constexpr auto file="rclone";
+#endif
+    for(const auto& entry:ii::core::split_fields(env->at("PATH"),separator,true)){
+        const auto candidate=fio::text(fio::path(entry)/file);
+        if(regular(candidate,true))return candidate;
+    }
+    return {};
+}
+std::string validateBackend(const StorageBridgeOptions &o, bool requireRclone = true) {
+    if (requireRclone && executable(o).empty()) return "backend_unavailable";
     if (!privatePath(o.runtimeDirectory, true)) return "private_runtime_directory_required";
-    if (!o.configFile.isEmpty() && !privatePath(o.configFile, false)) return "private_config_required";
+    if (!o.configFile.empty() && !privatePath(o.configFile, false)) return "private_config_required";
     if (o.configPassword.contains('\0')) return "invalid_config_password";
     return {};
-#endif
 }
-bool remoteLocation(const QString &path) { return path.startsWith(':') || !QDir::isAbsolutePath(path); }
-QString validateLocation(const QString &path, const StorageBridgeOptions &o) {
-    if (path.isEmpty() || path.size() > 8192 || path.contains(QChar::Null) || path.contains('\n') || path.contains('\r'))
+bool remoteLocation(const std::string &path) { return path.starts_with(':') || !fio::path(path).is_absolute(); }
+std::string validateLocation(const std::string &path, const StorageBridgeOptions &o) {
+    if (path.empty() || path.size() > 8192 || path.contains('\0') || path.contains('\n') || path.contains('\r'))
         return "invalid_location";
     if (!remoteLocation(path)) return {};
     // Only a named remote, not rclone's on-the-fly :backend,option=value: syntax.
-    if (!QRegularExpression("^[A-Za-z0-9_][A-Za-z0-9_-]*:[^\\x00-\\x1f]*$").match(path).hasMatch()) return "invalid_location";
-    if (o.configFile.isEmpty()) return "explicit_config_required";
+    if (!std::regex_search(path, std::regex("^[A-Za-z0-9_][A-Za-z0-9_-]*:[^\\x00-\\x1f]*$"))) return "invalid_location";
+    if (o.configFile.empty()) return "explicit_config_required";
     return {};
 }
-QProcessEnvironment environment(const StorageBridgeOptions &o) {
-    // Deliberately exclude ambient cloud credentials, rclone flags, auth proxies and config locations.
-    QProcessEnvironment env;
-    const auto system = QProcessEnvironment::systemEnvironment();
-    for (const auto &key : {"PATH", "SystemRoot", "WINDIR", "LANG", "LC_ALL"})
-        if (system.contains(key)) env.insert(key, system.value(key));
-    env.insert("TMPDIR", o.runtimeDirectory);
-    env.insert("TMP", o.runtimeDirectory);
-    env.insert("TEMP", o.runtimeDirectory);
-    // Python's Windows Path.home() needs USERPROFILE, unlike the Unix pwd
-    // fallback. Keep the child's home/cache inside its private runtime area.
-    env.insert("USERPROFILE", o.runtimeDirectory);
-    env.insert("HOME", o.runtimeDirectory);
-    env.insert("PYTHONNOUSERSITE", "1");
-    if (!o.configPassword.isEmpty()) env.insert("RCLONE_CONFIG_PASS", QString::fromUtf8(o.configPassword));
-    return env;
+proc::EnvironmentPatch environment(const StorageBridgeOptions& options) {
+    proc::EnvironmentPatch result;
+    if(auto env=proc::current_environment()){
+        for(const auto* name:{"PATH","SystemRoot","WINDIR","LANG","LC_ALL"})
+            if(auto it=env->find(name);it!=env->end())result[name]=it->second;
+    }
+    for(const auto* name:{"TMPDIR","TMP","TEMP","USERPROFILE","HOME"})result[name]=options.runtimeDirectory;
+    result["PYTHONNOUSERSITE"]="1";
+    if(!options.configPassword.empty()) result["RCLONE_CONFIG_PASS"]=options.configPassword;
+    return result;
 }
-QStringList commonArguments(const StorageBridgeOptions &o) {
-    // Go's Windows path normalizer rejects Qt's Win32 device path \\.\NUL.
-#ifdef Q_OS_WIN
-    const QString emptyConfig = QStringLiteral("NUL");
+#ifdef _WIN32
+constexpr auto emptyConfig="NUL";
 #else
-    const QString emptyConfig = QProcess::nullDevice();
+constexpr auto emptyConfig="/dev/null";
 #endif
-    return {"--config", o.configFile.isEmpty() ? emptyConfig : o.configFile,
+std::vector<std::string> commonArguments(const StorageBridgeOptions &o) {
+    return {"--config", o.configFile.empty() ? emptyConfig : o.configFile,
             "--cache-dir", o.runtimeDirectory, "--use-json-log", "--log-level", "ERROR", "--stats", "0",
             "--ask-password=false", "--retries", "1", "--low-level-retries", "1"};
 }
-struct BridgeJob {
-    QProcess *process = nullptr;
-    QByteArray output;
-    QString failure;
-    bool cancelled = false;
-    bool completed = false;
-    bool json = false;
+proc::Launch launchOptions(std::string program,std::vector<std::string> arguments,
+                           const StorageBridgeOptions& options,proc::EnvironmentPatch environment,bool capture) {
+    proc::Launch child;
+    child.arguments=std::move(arguments);
+    child.arguments.insert(child.arguments.begin(),std::move(program));
+    child.working_directory=fio::path(options.runtimeDirectory);
+    child.inherit_environment=false;
+    child.environment=std::move(environment);
+    child.input=proc::Input::closed;
+    child.output=capture?proc::Output::pipe:proc::Output::discard;
+    child.error=proc::ErrorOutput::discard;
+    return child;
+}
+
+struct BridgeJob final {
+    std::stop_source cancel;
+    ii::runtime::TaskToken terminal;
+    StorageResult result;
+    std::jthread worker;
+    ~BridgeJob() {
+        cancel.request_stop();
+        if(worker.joinable())worker.join();
+        terminal.cancel();
+    }
 };
-void bindChildLifetime(QProcess *process) {
-#ifdef Q_OS_WIN
-    const auto job = std::shared_ptr<void>(CreateJobObjectW(nullptr, nullptr), [](void *value) {
-        if (value) CloseHandle(value);
-    });
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
-    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    const bool configured = job && SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits));
-    QObject::connect(process, &QProcess::started, process, [process, job, configured] {
-        const auto child = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, FALSE, DWORD(process->processId()));
-        const bool assigned = configured && child && AssignProcessToJobObject(job.get(), child);
-        if (child) CloseHandle(child);
-        if (!assigned) process->kill();
-    });
-#else
-    Q_UNUSED(process)
-#endif
+
+StorageResult runStorage(const proc::Launch& child, bool json, int timeoutMs,std::stop_source& cancellation) {
+    StorageResult result;
+    auto process=proc::Process::start(child);
+    if(!process){result.error="backend_start_failed";return result;}
+    constexpr std::size_t limit=16*1024*1024;
+    std::size_t bytes=0;
+    proc::CommunicationOptions options;
+    options.deadline=ii::core::Deadline::after(std::chrono::milliseconds(timeoutMs));
+    options.stop=cancellation.get_token();
+    options.output_limit=limit;
+    options.error_limit=0;
+    options.polling_interval=10ms;
+    options.receive=[&](proc::Stream stream,ii::core::ByteView block) {
+        if(stream==proc::Stream::output && (bytes+=block.size())>limit)cancellation.request_stop();
+    };
+    auto reply=process->communicate({},options);
+    if(bytes>limit || (reply && reply->output_truncated)) { result.error="result_size_limit_exceeded";return result; }
+    if(!reply){result.error="backend_failed";return result;}
+    result.exitCode=static_cast<int>(reply->exit.code);
+    if(reply->exit.reason==proc::ExitReason::timed_out) result.error="timeout";
+    else if(reply->exit.reason==proc::ExitReason::cancelled || cancellation.stop_requested()){
+        result.cancelled=true;result.error="cancelled";
+    }
+    else if(reply->exit.reason!=proc::ExitReason::exited || reply->exit.code)result.error="backend_failed";
+    else if(json){
+        const auto& output=reply->output;
+        auto decoded=ii::json::read_document(std::string_view(reinterpret_cast<const char*>(output.data()),output.size()),
+            {.input_bytes=limit,.string_bytes=limit});
+        if(!decoded || (!decoded->is_object() && !decoded->is_array())) result.error="invalid_backend_response";
+        else result.data=std::move(*decoded);
+    }
+    result.ok=result.error.empty();
+    return result;
 }
-bool inside(const QString &path, const QString &root) {
-    const auto clean = QDir::cleanPath(path);
-    return clean == root || clean.startsWith(root + '/');
+bool inside(const std::string& path,const std::string& root) {
+    if(path.contains('\0') || !ii::core::valid_utf8(path))return true;
+    std::error_code ec;
+    const auto checked=fs::weakly_canonical(fio::path(path),ec);
+    if(ec || !checked.is_absolute())return true;
+    const auto boundary=fio::path(root).lexically_normal();
+    for(auto current=checked;;current=current.parent_path()){
+        if(current==boundary || fs::equivalent(current,boundary,ec))return true;
+        if(current==current.root_path())return false;
+    }
 }
-struct ServerSpec { QString command; bool tls; bool auth; bool experimental; };
+struct ServerSpec { std::string command; bool tls; bool auth; bool experimental; };
 ServerSpec serverSpec(FileServerProtocol protocol) {
     switch (protocol) {
     case FileServerProtocol::Http: return {"http", false, true, false};
@@ -155,8 +229,8 @@ ServerSpec serverSpec(FileServerProtocol protocol) {
     }
     return {};
 }
-QString validateServer(const FileServerOptions &o, const StorageBridgeOptions &backend) {
-#ifdef Q_OS_WIN
+std::string validateServer(const FileServerOptions &o, const StorageBridgeOptions &backend) {
+#ifdef _WIN32
     // rclone builds its NFS server only for Unix. Report platform support
     // before claiming a launch and waiting for a child to exit.
     if (o.protocol == FileServerProtocol::Nfs) return "unsupported_protocol";
@@ -164,72 +238,67 @@ QString validateServer(const FileServerOptions &o, const StorageBridgeOptions &b
     const auto spec = serverSpec(o.protocol);
     const bool pythonFtp = spec.command == "ftps" || spec.command == "ftpes";
     auto error = validateBackend(backend, !pythonFtp);
-    if (!error.isEmpty()) return error;
+    if (!error.empty()) return error;
     error = validateLocation(o.root, backend);
-    if (!error.isEmpty()) return error;
+    if (!error.empty()) return error;
     if (!remoteLocation(o.root)) {
-        QFileInfo root(o.root);
-        if (!root.isDir() || root.isSymLink() || root.canonicalFilePath() != QDir::cleanPath(o.root)) return "invalid_root";
-        if (inside(backend.runtimeDirectory, root.canonicalFilePath())
-            || (!backend.configFile.isEmpty() && inside(backend.configFile, root.canonicalFilePath()))
-            || (!o.privateKey.isEmpty() && inside(o.privateKey, root.canonicalFilePath()))) return "secrets_inside_exported_root";
+        const auto root=fio::path(o.root);
+        std::error_code ec;
+        if (!fio::ordinary(root,true) || fs::canonical(root,ec)!=root.lexically_normal() || ec) return "invalid_root";
+        if (inside(backend.runtimeDirectory, o.root)
+            || (!backend.configFile.empty() && inside(backend.configFile, o.root))
+            || (!o.privateKey.empty() && inside(o.privateKey, o.root))) return "secrets_inside_exported_root";
     }
     if (!o.port || o.address.is_multicast()) return "invalid_listen_address";
-    if (spec.command.isEmpty()) return "unsupported_protocol";
-    if (spec.auth && (o.username.isEmpty() || (o.password.isEmpty() && !(spec.command == "sftp" && !o.authorizedKeys.isEmpty()))))
+    if (spec.command.empty()) return "unsupported_protocol";
+    if (spec.auth && (o.username.empty() || (o.password.empty() && !(spec.command == "sftp" && !o.authorizedKeys.empty()))))
         return "authentication_required";
-    if (o.username.contains(':') || o.username.contains(',') || o.username.contains('"') || o.username.contains(QChar::Null)
+    if (o.username.contains(':') || o.username.contains(',') || o.username.contains('"') || o.username.contains('\0')
         || o.password.contains('\0') || o.username.contains('\n') || o.username.contains('\r')) return "invalid_credentials";
     if (!spec.tls && spec.command != "sftp" && !o.address.is_loopback() && !o.allowCleartext) return "cleartext_disabled";
-    if (spec.tls && (!QFileInfo(o.certificate).isAbsolute() || !QFileInfo(o.certificate).isFile()
-        || !QFileInfo(o.certificate).isReadable() || !privatePath(o.privateKey, false))) return "tls_identity_required";
+    if (spec.tls && (!regular(o.certificate) || !privatePath(o.privateKey, false))) return "tls_identity_required";
     if (spec.command == "sftp" && !privatePath(o.privateKey, false)) return "ssh_host_key_required";
-    if (spec.command == "sftp" && !o.authorizedKeys.isEmpty() && (!QFileInfo(o.authorizedKeys).isAbsolute()
-        || !QFileInfo(o.authorizedKeys).isFile() || !QFileInfo(o.authorizedKeys).isReadable())) return "invalid_authorized_keys";
+    if (spec.command == "sftp" && !o.authorizedKeys.empty() && (!regular(o.authorizedKeys))) return "invalid_authorized_keys";
     if (spec.command == "restic" && o.readOnly) return "readonly_not_supported_by_restic";
     if (spec.command == "ftp" || pythonFtp) {
-        const auto range = QRegularExpression("^([0-9]{1,5})-([0-9]{1,5})$").match(o.passivePorts);
-        if (!range.hasMatch() || range.captured(1).toInt() < 1 || range.captured(2).toInt() > 65535
-            || range.captured(1).toInt() > range.captured(2).toInt()) return "invalid_passive_ports";
-        if (!o.publicAddress.isEmpty() && !Address::parse(o.publicAddress.toStdString())) return "invalid_public_address";
+        const auto range=ii::core::split_fields(o.passivePorts,'-');
+        if (range.size()!=2 || range[0].size()>5 || range[1].size()>5) return "invalid_passive_ports";
+        const auto first=ii::core::parse_integer<std::uint16_t>(range[0]);
+        const auto last=ii::core::parse_integer<std::uint16_t>(range[1]);
+        if (!first || !last || !*first || *first>*last) return "invalid_passive_ports";
+        if (!o.publicAddress.empty() && !Address::parse(o.publicAddress)) return "invalid_public_address";
     }
     if (pythonFtp) {
-        const QFileInfo python(backend.ftpPythonExecutable), script(backend.ftpServerScript);
-        if (!python.isAbsolute() || !python.isFile() || !python.isExecutable()
-            || !script.isAbsolute() || !script.isFile()) return "ftp_tls_backend_unavailable";
+        if (!regular(backend.ftpPythonExecutable,true) || !regular(backend.ftpServerScript))
+            return "ftp_tls_backend_unavailable";
         if (remoteLocation(o.root)) return "ftp_tls_requires_local_root";
-        if (inside(script.absoluteFilePath(), QFileInfo(o.root).canonicalFilePath())) return "server_script_inside_exported_root";
+        if (inside(backend.ftpServerScript,o.root)) return "server_script_inside_exported_root";
     }
     return {};
 }
 } // namespace
 
-struct StorageBridge::Impl {
+struct StorageBridge::Impl final {
     StorageBridgeOptions options;
-    QHash<QString, std::shared_ptr<BridgeJob>> jobs;
+    std::map<std::string,std::unique_ptr<BridgeJob>> jobs;
 };
-StorageBridge::StorageBridge(StorageBridgeOptions options, QObject *parent) : QObject(parent), d(std::make_unique<Impl>()) {
-    d->options = std::move(options);
-    qRegisterMetaType<StorageResult>();
-}
+StorageBridge::StorageBridge(StorageBridgeOptions options, ii::runtime::EventLoop& events)
+    :callbacks(events),d(std::make_unique<Impl>()) { d->options=std::move(options); }
 StorageBridge::~StorageBridge() {
-    const auto jobs = d->jobs;
-    for (auto &job : jobs) {
-        disconnect(job->process, nullptr, this, nullptr);
-        job->process->kill();
-    }
-    for (auto &job : jobs) job->process->waitForFinished(3000);
+    for(auto& [id,job]:d->jobs)job->cancel.request_stop();
+    d->jobs.clear();
 }
-QString StorageBridge::start(const StorageRequest &request) {
-    const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    QString error = validateBackend(d->options);
-    QStringList args;
+std::string StorageBridge::start(const StorageRequest &request) {
+    std::random_device entropy;
+    const auto id = ii::core::uuid_v4(entropy);
+    std::string error = validateBackend(d->options);
+    std::vector<std::string> args;
     bool json = false;
-    if (error.isEmpty() && request.operation != StorageOperation::Providers) error = validateLocation(request.source, d->options);
-    if (error.isEmpty() && (request.operation == StorageOperation::CopyFile || request.operation == StorageOperation::CopyDirectory
+    if (error.empty() && request.operation != StorageOperation::Providers) error = validateLocation(request.source, d->options);
+    if (error.empty() && (request.operation == StorageOperation::CopyFile || request.operation == StorageOperation::CopyDirectory
         || request.operation == StorageOperation::Check)) error = validateLocation(request.destination, d->options);
-    if (error.isEmpty() && request.timeoutMs <= 0) error = "invalid_timeout";
-    if (error.isEmpty() && d->jobs.size() >= 4) error = "too_many_transfers";
+    if (error.empty() && request.timeoutMs <= 0) error = "invalid_timeout";
+    if (error.empty() && d->jobs.size() >= 4) error = "too_many_transfers";
     switch (request.operation) {
     case StorageOperation::Providers: args = {"config", "providers"}; json = true; break;
     case StorageOperation::List: args = {"lsjson", request.source}; json = true; break;
@@ -244,180 +313,163 @@ QString StorageBridge::start(const StorageRequest &request) {
     if (request.operation == StorageOperation::CopyFile || request.operation == StorageOperation::CopyDirectory) {
         // copyto in rclone 1.75.1 does not enforce --immutable for an existing file.
         // --ignore-existing is required for the documented skip-existing policy.
-        if (!request.overwrite) args.append("--ignore-existing");
-        args.append("--checksum");
-        args.append("--local-no-set-modtime");
+        if (!request.overwrite) args.push_back("--ignore-existing");
+        args.push_back("--checksum");
+        args.push_back("--local-no-set-modtime");
     }
-    if (!error.isEmpty()) {
+    if (!error.empty()) {
         StorageResult result; result.error = error;
-        QTimer::singleShot(0, this, [this, id, result] { emit finished(id, result); });
+        callbacks.defer([this, id, result] { finished.publish(id, result); });
         return id;
     }
-    auto job = std::make_shared<BridgeJob>();
-    auto *process = new QProcess(this);
-    bindChildLifetime(process);
-    job->process = process; job->json = json;
-    auto *timer = new QTimer(process); timer->setSingleShot(true);
-    auto finish = [this, job, id, timer](int code, QProcess::ExitStatus status) {
-        if (job->completed) return;
-        job->completed = true; timer->stop();
-        StorageResult result;
-        result.cancelled = job->cancelled; result.exitCode = code;
-        if (job->cancelled) result.error = "cancelled";
-        else if (!job->failure.isEmpty()) result.error = job->failure;
-        else if (status != QProcess::NormalExit || code != 0) result.error = "backend_failed";
-        else if (job->json) {
-            QJsonParseError parse;
-            const auto document = QJsonDocument::fromJson(job->output, &parse);
-            if (parse.error != QJsonParseError::NoError) result.error = "invalid_backend_response";
-            else if (document.isArray()) result.data = document.array();
-            else if (document.isObject()) result.data = document.object();
-        }
-        result.ok = result.error.isEmpty();
-        d->jobs.remove(id);
-        job->process->deleteLater();
-        emit finished(id, result);
-    };
-    connect(process, &QProcess::readyReadStandardOutput, this, [job] {
-        const auto bytes = job->process->readAllStandardOutput();
-        if (!job->json) return;
-        if (job->output.size() + bytes.size() > 16 * 1024 * 1024) {
-            job->failure = "result_size_limit_exceeded"; job->process->kill(); return;
-        }
-        job->output += bytes;
+    const auto delivery=callbacks.events.on_signal([this,id] {
+        auto job=d->jobs.extract(id);
+        if(job.empty())return;
+        job.mapped()->worker.join();
+        finished.publish(id,std::move(job.mapped()->result));
     });
-    connect(process, &QProcess::readyReadStandardError, this, [process] { process->readAllStandardError(); });
-    connect(process, &QProcess::finished, this, finish);
-    connect(process, &QProcess::errorOccurred, this, [job, finish](QProcess::ProcessError error) {
-        if (error == QProcess::FailedToStart) { job->failure = "backend_start_failed"; finish(-1, QProcess::CrashExit); }
-    });
-    connect(timer, &QTimer::timeout, this, [job] { job->failure = "timeout"; job->process->kill(); });
-    d->jobs.insert(id, job);
-    process->setProcessEnvironment(environment(d->options));
-    process->setWorkingDirectory(d->options.runtimeDirectory);
-    process->setStandardInputFile(QProcess::nullDevice());
-    process->start(executable(d->options), args + commonArguments(d->options));
-    timer->start(request.timeoutMs);
+    if(!delivery)return {};
+    auto owned=std::make_unique<BridgeJob>();
+    owned->terminal=delivery.token;
+    auto* job=owned.get();
+    const auto common=commonArguments(d->options);
+    args.insert(args.end(),common.begin(),common.end());
+    auto child=launchOptions(executable(d->options),std::move(args),d->options,environment(d->options),json);
+    d->jobs.emplace(id,std::move(owned));
+    try {
+        job->worker=std::jthread([job,sender=callbacks.events.sender(),child=std::move(child),json,timeout=request.timeoutMs]{
+            try {job->result=runStorage(child,json,timeout,job->cancel);}
+            catch (...) { job->result.error="backend_failed"; }
+            sender.signal(job->terminal,ii::runtime::Clock::now());
+        });
+    } catch (...) {d->jobs.erase(id);return {};}
     return id;
 }
-void StorageBridge::cancel(const QString &id) {
-    if (const auto job = d->jobs.value(id)) { job->cancelled = true; job->process->kill(); }
+void StorageBridge::cancel(const std::string& id) {
+    if(auto it=d->jobs.find(id);it!=d->jobs.end())it->second->cancel.request_stop();
 }
 
-struct FileProtocolServer::Impl {
+struct FileProtocolServer::Impl final {
     StorageBridgeOptions backend;
-    QProcess *process = nullptr;
-    QString error;
-    bool stopping = false;
+    std::optional<proc::Process> process;
+    std::string error;
+    bool stopping=false;
+    ii::runtime::Alarm monitor;
+    ii::core::Deadline grace;
+    explicit Impl(ii::runtime::EventLoop& loop): monitor(loop) {}
 };
-FileProtocolServer::FileProtocolServer(StorageBridgeOptions backend, QObject *parent) : QObject(parent), d(std::make_unique<Impl>()) {
-    d->backend = std::move(backend);
+
+FileProtocolServer::FileProtocolServer(StorageBridgeOptions backend,ii::runtime::EventLoop& events)
+    : callbacks(events),d(std::make_unique<Impl>(events)) {
+    d->backend=std::move(backend);
+    d->monitor.elapsed=[this]{
+        if(!d->process)return;
+        auto status=d->process->poll();
+        if(status && !*status && !d->grace.expired())return;
+        d->monitor.stop();
+        d->process.reset();
+        const ii::runtime::Observed<FileProtocolServer> owner(this);
+        if(!d->stopping){d->error="server_exited";failed.publish(d->error);}
+        if(owner && !d->process)stopped.publish();
+    };
 }
-FileProtocolServer::~FileProtocolServer() {
-    if (d->process) {
-        disconnect(d->process, nullptr, this, nullptr);
-        d->process->kill(); d->process->waitForFinished(3000);
-    }
-}
+FileProtocolServer::~FileProtocolServer() = default;
 bool FileProtocolServer::start(const FileServerOptions &options) {
     if (d->process) { d->error = "already_running"; return false; }
     d->error = validateServer(options, d->backend);
-    if (!d->error.isEmpty()) return false;
+    if (!d->error.empty()) return false;
     d->stopping = false;
     const auto spec = serverSpec(options.protocol);
     const bool pythonFtp = spec.command == "ftps" || spec.command == "ftpes";
-    QString address = QString::fromStdString(options.address.string());
+    std::string address = std::string(options.address.string());
     if (options.address.family() == ii::network::AddressFamily::ipv6) address = '[' + address + ']';
-    QStringList args{"serve", spec.command, options.root, "--addr", address + ':' + QString::number(options.port)};
-    if (options.readOnly) args.append("--read-only");
+    std::vector<std::string> args{"serve", spec.command, options.root, "--addr", address + ':' + std::to_string(options.port)};
+    if (options.readOnly) args.push_back("--read-only");
     if (spec.tls && !pythonFtp) {
-        args += {"--cert", options.certificate, "--key", options.privateKey};
-        if (spec.command != "ftp") args += {"--min-tls-version", "tls1.2"};
+        args.insert(args.end(),{"--cert", options.certificate, "--key", options.privateKey});
+        if (spec.command != "ftp") args.insert(args.end(),{"--min-tls-version", "tls1.2"});
     }
-    if (spec.command == "sftp") args += {"--key", options.privateKey, "--authorized-keys",
-        options.authorizedKeys.isEmpty() ? QProcess::nullDevice() : options.authorizedKeys};
+    if (spec.command == "sftp") args.insert(args.end(),{"--key", options.privateKey, "--authorized-keys",
+        options.authorizedKeys.empty() ? emptyConfig : options.authorizedKeys});
     if (spec.command == "nfs" && !options.readOnly)
-        args += {"--vfs-cache-mode", "full", "--vfs-write-back", "0s"};
+        args.insert(args.end(),{"--vfs-cache-mode", "full", "--vfs-write-back", "0s"});
     if (spec.command == "ftp") {
-        args += {"--passive-port", options.passivePorts};
-        if (!options.publicAddress.isEmpty()) args += {"--public-ip", options.publicAddress};
+        args.insert(args.end(),{"--passive-port", options.passivePorts});
+        if (!options.publicAddress.empty()) args.insert(args.end(),{"--public-ip", options.publicAddress});
     }
     auto env = environment(d->backend);
     if (spec.command == "s3") {
-        auto pair = options.username + ',' + QString::fromUtf8(options.password);
-        pair.replace('"', "\"\"");
-        env.insert("RCLONE_AUTH_KEY", '"' + pair + '"');
+        auto pair = options.username + ',' + std::string(options.password);
+        for(std::size_t i=0;(i=pair.find('"',i))!=pair.npos;i+=2)pair.insert(i,1,'"');
+        env["RCLONE_AUTH_KEY"] = '"' + pair + '"';
     } else if (spec.auth && !pythonFtp) {
-        env.insert("RCLONE_USER", options.username);
-        if (!options.password.isEmpty()) env.insert("RCLONE_PASS", QString::fromUtf8(options.password));
+        env["RCLONE_USER"] = options.username;
+        if (!options.password.empty()) env["RCLONE_PASS"] = std::string(options.password);
     }
     // Never enable symlink following or user-supplied auth-proxy commands.
     if (pythonFtp) {
-        args = {"-B", d->backend.ftpServerScript, "--root", options.root, "--address", QString::fromStdString(options.address.string()),
-            "--port", QString::number(options.port), "--certificate", options.certificate, "--key", options.privateKey,
+        args = {"-B", d->backend.ftpServerScript, "--root", options.root, "--address", std::string(options.address.string()),
+            "--port", std::to_string(options.port), "--certificate", options.certificate, "--key", options.privateKey,
             "--passive-ports", options.passivePorts};
-        if (spec.command == "ftps") args.append("--implicit");
-        if (options.readOnly) args.append("--read-only");
-        if (!options.publicAddress.isEmpty()) args += {"--public-address", options.publicAddress};
-        env.insert("IIWEBSERVER_FTP_USER", options.username);
-        env.insert("IIWEBSERVER_FTP_PASSWORD", QString::fromUtf8(options.password));
-    } else args += commonArguments(d->backend);
-    auto *process = new QProcess(this); d->process = process;
-    bindChildLifetime(process);
-    connect(process, &QProcess::readyReadStandardOutput, this, [process] { process->readAllStandardOutput(); });
-    connect(process, &QProcess::readyReadStandardError, this, [process] { process->readAllStandardError(); });
-    connect(process, &QProcess::started, this, &FileProtocolServer::started);
-    connect(process, &QProcess::finished, this, [this, process](int, QProcess::ExitStatus) {
-        d->process = nullptr;
-        if (!d->stopping) { d->error = "server_exited"; emit failed(d->error); }
-        process->deleteLater(); emit stopped();
-    });
-    connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
-        if (error == QProcess::FailedToStart) {
-            d->error = "backend_start_failed"; d->process = nullptr;
-            process->deleteLater(); emit failed(d->error); emit stopped();
-        }
-    });
-    process->setProcessEnvironment(env);
-    process->setWorkingDirectory(d->backend.runtimeDirectory);
-    process->setStandardInputFile(QProcess::nullDevice());
-    process->start(pythonFtp ? d->backend.ftpPythonExecutable : executable(d->backend), args);
+        if (spec.command == "ftps") args.push_back("--implicit");
+        if (options.readOnly) args.push_back("--read-only");
+        if (!options.publicAddress.empty()) args.insert(args.end(),{"--public-address", options.publicAddress});
+        env["IIWEBSERVER_FTP_USER"] = options.username;
+        env["IIWEBSERVER_FTP_PASSWORD"] = std::string(options.password);
+    } else {
+        const auto common = commonArguments(d->backend);
+        args.insert(args.end(),common.begin(),common.end());
+    }
+    auto child = launchOptions(pythonFtp ? d->backend.ftpPythonExecutable : executable(d->backend),
+        std::move(args),d->backend,std::move(env),false);
+    auto launched=proc::Process::start(child);
+    if(!launched){d->error="backend_start_failed";return false;}
+    d->grace={};
+    d->process.emplace(std::move(*launched));
+    const auto id=d->process->id();
+    if(!d->monitor.repeat(50ms) || !callbacks.defer([this,id] {
+        if(d->process && d->process->id()==id && !d->stopping)started.publish();
+    })){
+        d->monitor.stop();d->process.reset();d->error="backend_start_failed";return false;
+    }
     return true;
 }
 void FileProtocolServer::stop() {
-    if (!d->process) return;
+    if (!d->process || d->stopping) return;
     d->stopping = true;
-    auto *process = d->process;
-    process->terminate();
-    QTimer::singleShot(2000, process, [process] { if (process->state() != QProcess::NotRunning) process->kill(); });
+#ifndef _WIN32
+    if(d->process->send_signal(SIGTERM,proc::SignalTarget::group)){
+        d->grace=ii::core::Deadline::after(2s);return;
+    }
+#endif
+    d->grace=ii::core::Deadline::after(0s);
 }
-bool FileProtocolServer::isRunning() const { return d->process && d->process->state() == QProcess::Running; }
-QString FileProtocolServer::errorString() const { return d->error; }
-
+bool FileProtocolServer::isRunning() const { return d->process.has_value(); }
+std::string FileProtocolServer::errorString() const { return d->error; }
 } // namespace iiWebServer
 #else
-// QProcess is absent from several mobile Qt builds. Keep the public ABI available
-// without including or linking that optional Qt feature.
+// Mobile and sandbox hosts retain the same public API and fail explicitly
+// when launching an external protocol service is unavailable.
 namespace iiWebServer {
 struct StorageBridge::Impl {};
-StorageBridge::StorageBridge(StorageBridgeOptions, QObject *parent) : QObject(parent), d(std::make_unique<Impl>()) {
-    qRegisterMetaType<StorageResult>();
+StorageBridge::StorageBridge(StorageBridgeOptions, ii::runtime::EventLoop& events) : callbacks(events), d(std::make_unique<Impl>()) {
 }
 StorageBridge::~StorageBridge() = default;
-QString StorageBridge::start(const StorageRequest &) {
-    const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    QTimer::singleShot(0, this, [this, id] {
-        StorageResult r; r.error = "external_backend_disabled"; emit finished(id, r);
+std::string StorageBridge::start(const StorageRequest &) {
+    std::random_device entropy;
+    const auto id = ii::core::uuid_v4(entropy);
+    callbacks.defer([this, id] {
+        StorageResult r; r.error = "external_backend_disabled"; finished.publish(id, r);
     });
     return id;
 }
-void StorageBridge::cancel(const QString &) {}
+void StorageBridge::cancel(const std::string &) {}
 struct FileProtocolServer::Impl {};
-FileProtocolServer::FileProtocolServer(StorageBridgeOptions, QObject *parent) : QObject(parent), d(std::make_unique<Impl>()) {}
+FileProtocolServer::FileProtocolServer(StorageBridgeOptions, ii::runtime::EventLoop& events) : callbacks(events), d(std::make_unique<Impl>()) {}
 FileProtocolServer::~FileProtocolServer() = default;
 bool FileProtocolServer::start(const FileServerOptions &) { return false; }
 void FileProtocolServer::stop() {}
 bool FileProtocolServer::isRunning() const { return false; }
-QString FileProtocolServer::errorString() const { return "external_backend_disabled"; }
+std::string FileProtocolServer::errorString() const { return "external_backend_disabled"; }
 } // namespace iiWebServer
 #endif

@@ -1,31 +1,39 @@
 #pragma once
-#include <QtCore/QFile>
-#include <QtCore/QFileInfo>
-#include <QtCore/QJsonDocument>
-#include <QtCore/QJsonObject>
+#include <FileOperations.h>
+#include <iiJson/Document.h>
+#include <iiSDKCore/Core/Text/Arguments.h>
+#include <iiSDKCore/Core/Text/Uri.h>
 #include <cstdio>
+#include <iostream>
 
 namespace cli {
-inline QJsonObject readPrivateObject(const QString &path, QString &error) {
-    const QFileInfo info(path);
-    if (!info.isFile() || info.isSymLink() || info.size() > 64 * 1024) { error = "invalid_config_file"; return {}; }
-#ifdef Q_OS_UNIX
-    if (info.permissions() & (QFile::ReadGroup | QFile::WriteGroup | QFile::ExeGroup | QFile::ReadOther | QFile::WriteOther | QFile::ExeOther)) {
-        error = "private_config_required"; return {};
+/// Consume the caller's private configuration only once. Reject symlinks and
+/// oversized files before allocating the JSON document.
+inline ii::json::Object readPrivateObject(const std::string& path,std::string& error) {
+    namespace fs=std::filesystem;
+    const auto location=iiFileProvider::fsio::path(path);
+    std::error_code ec;
+    if(!iiFileProvider::fsio::ordinary(location) || fs::file_size(location,ec)>64*1024 || ec) {
+        error="invalid_config_file";return {};
+    }
+#ifndef _WIN32
+    constexpr auto forbidden=fs::perms::group_all|fs::perms::others_all;
+    if((fs::status(location,ec).permissions()&forbidden)!=fs::perms::none || ec){
+        error="private_config_required";return {};
     }
 #endif
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) { error = "config_read_failed"; return {}; }
-    const auto data = file.read(64 * 1024 + 1);
-    QJsonParseError parse;
-    const auto doc = QJsonDocument::fromJson(data, &parse);
-    if (data.size() > 64 * 1024 || parse.error != QJsonParseError::NoError || !doc.isObject()) { error = "invalid_config_json"; return {}; }
-    return doc.object();
+    try {
+        auto doc=ii::json::read_document(iiFileProvider::native::File::read(location,64*1024));
+        if(!doc || !doc->is_object()){error="invalid_config_json";return {};}
+        return doc->object();
+    }catch(...){error="config_read_failed";return {};}
 }
-inline void print(const QJsonObject &value) {
-    const auto data = QJsonDocument(value).toJson(QJsonDocument::Compact) + '\n';
-    std::fwrite(data.constData(), 1, size_t(data.size()), stdout);
+#include <iiJson/Document.h>
+#include <string>
+inline void print(const ii::json::Object &value) {
+    const auto data = ii::json::serialize(value) + '\n';
+    std::fwrite(data.data(), 1, size_t(data.size()), stdout);
     std::fflush(stdout);
 }
-inline int failure(const QString &error) { print({{"ok", false}, {"error", error}}); return 2; }
+inline int failure(const std::string &error) { print({{"ok", false}, {"error", error}}); return 2; }
 }

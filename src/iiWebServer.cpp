@@ -1,10 +1,11 @@
+#include <string>
 #include "iiWebServer.h"
 
 namespace iiWebServer {
 
-QString helloWorld()
+std::string helloWorld()
 {
-    return QStringLiteral("Hello world!");
+    return "Hello world!";
 }
 
 } // namespace iiWebServer

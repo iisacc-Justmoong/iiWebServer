@@ -1,35 +1,41 @@
+#include <iiSDKCore/Core/Text/Encoding.h>
+#include <iiFileProviderNative.h>
+#include <string>
+#include <string_view>
+#include <vector>
+#include <cstdint>
+#include <format>
+#include <iiSDKCore/Core/Text/Uri.h>
+#include <iiSDKCore/Runtime/Callbacks.h>
 #include "CTestSupport.h"
-#include "QtEventWait.h"
+#include "EventWait.h"
 #include "SignalRecorder.h"
-#include <QCoreApplication>
 #include "TestPaths.h"
 #include "NetworkFixture.h"
 #include "Transfer.h"
-#include <QtCore/QCryptographicHash>
-#include <QtCore/QFile>
-#include <QtCore/QTemporaryDir>
 
 using namespace iiWebServer;
 
-class TransferTests : public QObject {
+class TransferTests final {
+    ii::runtime::EventLoop events{8192};
+    ii::runtime::CallbackScope callbacks{events};
 public:
     // Reject two requests before any transport is opened. A receiver that
     // throws while handling the first must not stop the second notification.
     void failedReceiverDoesNotStopTransfers() {
-        FileTransfer transfer;
-        QStringList delivered;
-        connect(&transfer, &FileTransfer::finished, &transfer,
-                [&](const QString &id, const TransferResult &result) {
-            if (!result.ok && !result.error.isEmpty()) delivered.append(id);
+        FileTransfer transfer(events);
+        std::vector<std::string> delivered;
+        transfer.finished.subscribe(transfer.callbacks, [&](const std::string &id, const TransferResult &result) {
+            if (!result.ok && !result.error.empty()) delivered.push_back(id);
             if (delivered.size() == 1) throw 13;
         });
         const auto first = transfer.start({});
         const auto second = transfer.start({});
-        try { QCoreApplication::sendPostedEvents(&transfer); }
+        try { events.poll(); }
         catch (...) { throw std::runtime_error("transfer receiver escaped its event"); }
-        CTEST_COMPARE(delivered, (QStringList{first, second}));
+        CTEST_COMPARE(delivered, (std::vector<std::string>{first, second}));
         CTEST_COMPARE(transfer.activeCount(), 0);
-        CTEST_COMPARE(transfer.callbackFailureCount(), quint64(1));
+        CTEST_COMPARE(transfer.callbackFailureCount(), std::uint64_t(1));
     }
     void binaryRoundTripAndIntegrity();
     void failedDownloadPreservesDestination();
@@ -37,68 +43,67 @@ public:
     void httpErrorsRedirectsAndCancellation();
 };
 
-static bool writeFile(const QString &path, const QByteArray &bytes) {
-    QFile file(path);
-    return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+static bool writeFile(const std::string &path, const std::string &bytes) {
+    testFiles::File::write(fio::path(path),bytes);return true;
 }
-static QByteArray readFile(const QString &path) {
-    QFile file(path);
-    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+static std::string readFile(const std::string &path) {
+    return testFiles::File::read(fio::path(path));
 }
 static TransferResult waitResult(FileTransfer &transfer, const TransferRequest &request) {
     web_test::SignalRecorder spy(&transfer, &FileTransfer::finished);
     const auto id = transfer.start(request);
-    if (spy.isEmpty()) spy.wait(10000);
-    if (spy.size() != 1 || spy[0][0].toString() != id) return {false, false, "test_timeout"};
-    return qvariant_cast<TransferResult>(spy[0][1]);
+    if (spy.empty()) spy.wait(10000);
+    if (spy.size() != 1 || std::get<0>(spy[0]) != id) return {false, false, "test_timeout"};
+    return std::get<1>(spy[0]);
 }
 
 void TransferTests::binaryRoundTripAndIntegrity() {
-    if (FileTransfer::backendVersion().isEmpty()) throw web_test::Skip("libcurl disabled");
-    QTemporaryDir dir(testDirectory() + "/transfer-XXXXXX");
+    if (FileTransfer::backendVersion().empty()) throw web_test::Skip("libcurl disabled");
+    testFiles::TemporaryDirectory dir(fio::path(testDirectory()));
     CTEST_CHECK(dir.isValid());
-    QByteArray bytes(3 * 1024 * 1024 + 123, '\0');
-    for (qsizetype i = 0; i < bytes.size(); ++i) bytes[i] = char(i % 256);
-    CTEST_CHECK(writeFile(dir.filePath("소스 model.bin"), bytes));
-    FileTransfer transfer;
+    std::string bytes(3 * 1024 * 1024 + 123, '\0');
+    for (std::ptrdiff_t i = 0; i < bytes.size(); ++i) bytes[i] = char(i % 256);
+    CTEST_CHECK(writeFile(fio::text(dir.path()/fio::path("소스 model.bin")), bytes));
+    FileTransfer transfer(events);
     TransferRequest request;
-    request.url = QUrl::fromLocalFile(dir.filePath("소스 model.bin"));
-    request.localPath = dir.filePath("out.any-extension");
-    request.expectedSha256 = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex();
+    request.url = fileUrl(fio::text(dir.path()/fio::path("소스 model.bin")));
+    request.localPath = fio::text(dir.path()/fio::path("out.any-extension"));
+    request.expectedSha256 = iiFileProvider::native::sha256(bytes);
     auto result = waitResult(transfer, request);
-    CTEST_CHECK_MESSAGE(result.ok, qPrintable(result.error));
+    CTEST_CHECK_MESSAGE(result.ok, result.error.c_str());
     CTEST_COMPARE(result.bytes, bytes.size());
     CTEST_COMPARE(result.sha256, request.expectedSha256);
     CTEST_COMPARE(readFile(request.localPath), bytes);
     request.operation = TransferOperation::Upload;
-    request.url = QUrl::fromLocalFile(dir.filePath("uploaded"));
+    request.url = fileUrl(fio::text(dir.path()/fio::path("uploaded")));
     result = waitResult(transfer, request);
-    CTEST_CHECK_MESSAGE(result.ok, qPrintable(result.error));
-    CTEST_COMPARE(readFile(request.url.toLocalFile()), bytes);
+    CTEST_CHECK_MESSAGE(result.ok, result.error.c_str());
+    CTEST_COMPARE(readFile(fio::text(dir.path()/"uploaded")), bytes);
     CTEST_COMPARE(transfer.activeCount(), 0);
     // Zero-byte files are still files and must not be treated as failed reads.
-    CTEST_CHECK(writeFile(dir.filePath("empty"), {}));
+    CTEST_CHECK(writeFile(fio::text(dir.path()/fio::path("empty")), {}));
     request.operation = TransferOperation::Download;
-    request.url = QUrl::fromLocalFile(dir.filePath("empty"));
-    request.expectedSha256 = QCryptographicHash::hash(QByteArray(), QCryptographicHash::Sha256).toHex();
+    request.url = fileUrl(fio::text(dir.path()/fio::path("empty")));
+    request.expectedSha256 = iiFileProvider::native::sha256(std::string());
     result = waitResult(transfer, request);
-    CTEST_CHECK_MESSAGE(result.ok, qPrintable(result.error));
+    CTEST_CHECK_MESSAGE(result.ok, result.error.c_str());
     CTEST_COMPARE(result.bytes, 0);
-    CTEST_COMPARE(readFile(request.localPath), QByteArray());
+    CTEST_COMPARE(readFile(request.localPath), std::string());
 }
 
 void TransferTests::failedDownloadPreservesDestination() {
-    if (FileTransfer::backendVersion().isEmpty()) throw web_test::Skip("libcurl disabled");
-    QTemporaryDir dir(testDirectory() + "/transfer-XXXXXX");
-    CTEST_CHECK(writeFile(dir.filePath("source"), QByteArray(400000, 'x')));
-    const auto destination = dir.filePath("destination");
+    if (FileTransfer::backendVersion().empty()) throw web_test::Skip("libcurl disabled");
+    testFiles::TemporaryDirectory dir(fio::path(testDirectory()));
+    CTEST_CHECK(writeFile(fio::text(dir.path()/fio::path("source")), std::string(400000, 'x')));
+    const auto destination = fio::text(dir.path()/fio::path("destination"));
     CTEST_CHECK(writeFile(destination, "keep"));
-    FileTransfer transfer;
+    FileTransfer transfer(events);
     TransferRequest request;
-    request.url = QUrl::fromLocalFile(dir.filePath("source"));
+    request.url = fileUrl(fio::text(dir.path()/fio::path("source")));
     request.localPath = destination;
-    request.expectedSha256 = QByteArray(64, '0');
-    CTEST_COMPARE(waitResult(transfer, request).error, "checksum_mismatch");
+    request.expectedSha256 = std::string(64, '0');
+    const auto result = waitResult(transfer, request);
+    CTEST_CHECK_MESSAGE(result.error == "checksum_mismatch",result.error.c_str());
     CTEST_COMPARE(readFile(destination), "keep");
     request.expectedSha256.clear();
     request.maximumBytes = 1024;
@@ -107,21 +112,21 @@ void TransferTests::failedDownloadPreservesDestination() {
 }
 
 void TransferTests::policyRejectsBeforeIO() {
-    FileTransfer transfer;
-    if (FileTransfer::backendVersion().isEmpty()) {
+    FileTransfer transfer(events);
+    if (FileTransfer::backendVersion().empty()) {
         CTEST_COMPARE(waitResult(transfer, {}).error, "backend_unavailable");
-        CTEST_CHECK(FileTransfer::protocols().isEmpty());
+        CTEST_CHECK(FileTransfer::protocols().empty());
         return;
     }
     TransferRequest r;
-    r.url = QUrl("http://example.com/file");
+    r.url = std::string("http://example.com/file");
     r.localPath = "/nonexistent/destination";
     CTEST_COMPARE(waitResult(transfer, r).error, "cleartext_disabled");
-    r.url = QUrl("https://user:secret@example.com/file");
+    r.url = std::string("https://user:secret@example.com/file");
     CTEST_COMPARE(waitResult(transfer, r).error, "invalid_url");
-    r.url = QUrl("telnet://example.com/");
+    r.url = std::string("telnet://example.com/");
     CTEST_COMPARE(waitResult(transfer, r).error, "unsupported_protocol");
-    r.url = QUrl("https://example.com/file");
+    r.url = std::string("https://example.com/file");
     r.httpVersion = "invalid";
     CTEST_COMPARE(waitResult(transfer, r).error, "unsupported_http_version");
     r.httpVersion.clear();
@@ -131,59 +136,58 @@ void TransferTests::policyRejectsBeforeIO() {
         CTEST_CHECK(p.download || p.upload);
         if (p.scheme == "sftp") {
             r.expectedSha256.clear();
-            r.url = QUrl("sftp://example.com/file");
+            r.url = std::string("sftp://example.com/file");
             CTEST_COMPARE(waitResult(transfer, r).error, "ssh_known_hosts_required");
         }
     }
 }
 
 void TransferTests::httpErrorsRedirectsAndCancellation() {
-    if (FileTransfer::backendVersion().isEmpty()) throw web_test::Skip("libcurl disabled");
-    TestTcpServer server;
+    if (FileTransfer::backendVersion().empty()) throw web_test::Skip("libcurl disabled");
+    TestTcpServer server(events);
     CTEST_CHECK(server.listen(Address::loopback()));
     int requests = 0;
-    connect(&server, &TestTcpServer::newConnection, this, [&] {
+    server.newConnection.subscribe(callbacks, [&] {
         auto *socket = server.nextPendingConnection();
-        connect(socket, &TestTcpSocket::disconnected, socket, &QObject::deleteLater);
-        connect(socket, &TestTcpSocket::readyRead, socket, [socket, &requests] {
+
+        socket->readyRead.subscribe(socket->callbacks, [socket, &requests] {
             const auto data = socket->readAll();
             if (!data.contains("\r\n\r\n")) return;
             ++requests;
-            if (data.startsWith("GET /slow")) return;
-            if (data.startsWith("GET /redirect"))
+            if (data.starts_with("GET /slow")) return;
+            if (data.starts_with("GET /redirect"))
                 socket->write("HTTP/1.1 302 Found\r\nLocation: file:///etc/passwd\r\nContent-Length: 0\r\n\r\n");
             else socket->write("HTTP/1.1 404 Not Found\r\nContent-Length: 6\r\n\r\nsecret");
             socket->disconnectFromHost();
         });
     });
-    QTemporaryDir dir(testDirectory() + "/transfer-XXXXXX");
-    FileTransfer transfer;
+    testFiles::TemporaryDirectory dir(fio::path(testDirectory()));
+    FileTransfer transfer(events);
     TransferRequest r;
-    r.url = QUrl(QString("http://127.0.0.1:%1/missing").arg(server.serverPort()));
-    r.localPath = dir.filePath("old");
+    r.url = std::string(std::format("http://127.0.0.1:{}/missing",server.serverPort()));
+    r.localPath = fio::text(dir.path()/fio::path("old"));
     CTEST_CHECK(writeFile(r.localPath, "old"));
     const auto missing = waitResult(transfer, r);
     CTEST_COMPARE(missing.responseCode, 404);
     CTEST_CHECK(!missing.ok);
     CTEST_COMPARE(readFile(r.localPath), "old");
-    r.url.setPath("/redirect");
+    r.url = ii::core::parse_uri(r.url)->origin()+"/redirect";
     CTEST_COMPARE(waitResult(transfer, r).error, "redirect_requires_new_request");
     CTEST_COMPARE(readFile(r.localPath), "old");
     CTEST_COMPARE(requests, 2);
-    r.url.setPath("/slow");
+    r.url = ii::core::parse_uri(r.url)->origin()+"/slow";
     web_test::SignalRecorder spy(&transfer, &FileTransfer::finished);
     auto id = transfer.start(r);
     CTEST_WAIT_COMPARE_TIMEOUT(requests, 3, 5000);
     transfer.cancel(id);
     CTEST_WAIT_COMPARE_TIMEOUT(spy.size(), 1, 3000);
-    CTEST_CHECK(qvariant_cast<TransferResult>(spy[0][1]).cancelled);
+    CTEST_CHECK(std::get<1>(spy[0]).cancelled);
     CTEST_COMPARE(readFile(r.localPath), "old");
     CTEST_COMPARE(transfer.activeCount(), 0);
 }
 
 int main(int argc, char** argv)
 {
-    QCoreApplication application(argc, argv);
     if (argc > 2) {
         std::cerr << "Expected a case name or --offline" << std::endl;
         return 1;

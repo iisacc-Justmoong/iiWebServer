@@ -1,10 +1,9 @@
+#include <iiJson/Document.h>
+#include <string>
+#include <string_view>
 #include "HostPolicyC.h"
 #include "HostPolicy.h"
 
-#include <QByteArray>
-#include <QJsonDocument>
-#include <QJsonObject>
-#include <QJsonParseError>
 #include <cstring>
 
 extern "C" int iiwebserver_host_policy_json(const char *state, size_t stateSize,
@@ -16,18 +15,15 @@ extern "C" int iiwebserver_host_policy_json(const char *state, size_t stateSize,
         || authority > IIWEBSERVER_HOST_REQUEST) return -1;
     *size = 0;
     try {
-        QJsonParseError stateError{}, commandError{};
-        const auto stateDocument = QJsonDocument::fromJson(QByteArray(state, qsizetype(stateSize)), &stateError);
-        const auto commandDocument = QJsonDocument::fromJson(QByteArray(command, qsizetype(commandSize)), &commandError);
-        if (stateError.error != QJsonParseError::NoError || !stateDocument.isObject()
-            || commandError.error != QJsonParseError::NoError || !commandDocument.isObject()) return -2;
-        const auto result = iiWebServer::HostPolicy{}.execute(stateDocument.object(), commandDocument.object(),
+        const auto stateDocument = ii::json::read_document(std::string_view(state,stateSize));
+        const auto commandDocument = ii::json::read_document(std::string_view(command,commandSize));
+        if (!stateDocument || !commandDocument || !stateDocument->is_object() || !commandDocument->is_object()) return -2;
+        const auto result = iiWebServer::HostPolicy{}.execute(stateDocument->object(), commandDocument->object(),
             static_cast<iiWebServer::HostPolicyAuthority>(authority));
-        const auto bytes = QJsonDocument(QJsonObject{{"state", result.state}, {"response", result.response}})
-                               .toJson(QJsonDocument::Compact);
+        const auto bytes = ii::json::serialize(ii::json::Object{{"state", result.state}, {"response", result.response}});
         *size = size_t(bytes.size());
         if (capacity < *size || !output) return 1;
-        std::memcpy(output, bytes.constData(), *size);
+        std::memcpy(output, bytes.data(), *size);
         return 0;
     } catch (...) {
         *size = 0;

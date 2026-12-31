@@ -1,7 +1,10 @@
 #pragma once
-#include <QJsonDocument>
-#include <QJsonObject>
-#include <QtEndian>
+#include <iiJson/Document.h>
+#include <iiSDKCore/Core/Text/Encoding.h>
+#include <string>
+#include <vector>
+
+#include <cstdint>
 #include <array>
 
 namespace iiWebServer::protocol {
@@ -9,57 +12,58 @@ namespace iiWebServer::protocol {
 // become binary. Pairing/control messages and relay traffic keep JSON framing.
 class BinaryFrame final {
     static auto paths() {
-        return std::array<QStringList, 3>{{{"payload", "message", "data"}, {"result", "result", "data"}, {"result", "data"}}};
+        return std::array<std::vector<std::string>, 3>{{{"payload", "message", "data"}, {"result", "result", "data"}, {"result", "data"}}};
     }
-    static QJsonValue at(QJsonObject object, const QStringList &path) {
+    static ii::json::Item at(ii::json::Object object, const std::vector<std::string> &path) {
         for (int i = 0; i + 1 < path.size(); ++i) {
-            if (!object.value(path[i]).isObject()) return {};
-            object = object.value(path[i]).toObject();
+            if (!object.field(path[i]).is_object()) return {};
+            object = object.field(path[i]).object();
         }
-        return object.value(path.last());
+        return object.field(path.back());
     }
-    static QJsonObject replace(QJsonObject object, const QStringList &path, int index, const QJsonValue &value) {
+    static ii::json::Object replace(ii::json::Object object, const std::vector<std::string> &path, int index, const ii::json::Item &value) {
         if (index + 1 == path.size()) {
-            if (value.isUndefined()) object.remove(path[index]); else object.insert(path[index], value);
-        } else object.insert(path[index], replace(object.value(path[index]).toObject(), path, index + 1, value));
+            if (value.missing()) object.erase(path[index]); else object.set(path[index], value);
+        } else object.set(path[index], replace(object.field(path[index]).object(), path, index + 1, value));
         return object;
     }
 public:
-    static constexpr qsizetype MaximumPayload = 256 * 1024, MaximumHeader = 64 * 1024;
-    static QByteArray encode(const QJsonObject &message) {
+    static constexpr std::ptrdiff_t MaximumPayload = 256 * 1024, MaximumHeader = 64 * 1024;
+    static std::string encode(const ii::json::Object &message) {
         const auto candidates = paths();
         for (size_t i = 0; i < candidates.size(); ++i) {
-            const auto value = at(message, candidates[i]); if (!value.isString()) continue;
-            const auto text = value.toString().toLatin1();
+            const auto value = at(message, candidates[i]); if (!value.is_text()) continue;
+            const auto text = value.text();
             if (text.size() > (MaximumPayload + 2) / 3 * 4) continue;
-            const auto data = QByteArray::fromBase64Encoding(text, QByteArray::AbortOnBase64DecodingErrors);
-            if (!data || data.decoded.isEmpty() || data.decoded.size() > MaximumPayload || data.decoded.toBase64() != text) continue;
-            const auto header = QJsonDocument(QJsonObject{{"path", int(i)},
-                {"message", replace(message, candidates[i], 0, QJsonValue(QJsonValue::Undefined))}}).toJson(QJsonDocument::Compact);
+            const auto data = ii::core::decode_base64(text);
+            if (!data || data->empty() || data->size() > MaximumPayload || ii::core::encode_base64(*data) != text) continue;
+            const auto header = ii::json::serialize(ii::json::Object{{"path", int(i)},
+                {"message", replace(message, candidates[i], 0, ii::json::Item{})}});
             if (header.size() > MaximumHeader) return {};
-            QByteArray frame("ISB1"); const auto size = qToBigEndian(quint32(header.size()));
-            frame.append(reinterpret_cast<const char *>(&size), sizeof(size)); frame += header; frame += data.decoded;
+            std::string frame("ISB1"); const auto size = std::uint32_t(header.size());
+            for (int shift : {24,16,8,0}) frame.push_back(static_cast<char>(size >> shift)); frame += header; frame += *data;
             return frame;
         }
         return {};
     }
-    static QJsonObject decode(const QByteArray &frame) {
-        if (frame.size() < 9 || frame.size() > MaximumHeader + MaximumPayload + 8 || !frame.startsWith("ISB1")) return {};
-        const auto size = qFromBigEndian<quint32>(frame.constData() + 4);
+    static ii::json::Object decode(const std::string &frame) {
+        if (frame.size() < 9 || frame.size() > MaximumHeader + MaximumPayload + 8 || !frame.starts_with("ISB1")) return {};
+        std::uint32_t size = 0;
+        for (int i = 4; i < 8; ++i) size = (size << 8) | static_cast<unsigned char>(frame[i]);
         if (!size || size > MaximumHeader || size >= frame.size() - 8 || frame.size() - 8 - size > MaximumPayload) return {};
-        QJsonParseError error; const auto document = QJsonDocument::fromJson(frame.mid(8, size), &error);
-        if (error.error != QJsonParseError::NoError || !document.isObject()) return {};
-        const auto header = document.object(); const auto path = header.value("path").toInt(-1); const auto candidates = paths();
-        if (header.size() != 2 || path < 0 || path >= int(candidates.size()) || header.value("path").toDouble() != path
-            || !header.value("message").isObject()) return {};
-        const auto message = header.value("message").toObject();
+        const auto document = ii::json::read_document(frame.substr(8, size)).value_or(ii::json::Item{});
+        if (!document.is_object()) return {};
+        const auto header = document.object(); const auto path = header.field("path").int32(-1); const auto candidates = paths();
+        if (header.size() != 2 || path < 0 || path >= int(candidates.size()) || header.field("path").number() != path
+            || !header.field("message").is_object()) return {};
+        const auto message = header.field("message").object();
         auto parent = message;
         for (int i = 0; i + 1 < candidates[path].size(); ++i) {
-            if (!parent.value(candidates[path][i]).isObject()) return {};
-            parent = parent.value(candidates[path][i]).toObject();
+            if (!parent.field(candidates[path][i]).is_object()) return {};
+            parent = parent.field(candidates[path][i]).object();
         }
         if (parent.contains("data")) return {};
-        return replace(message, candidates[path], 0, QString::fromLatin1(frame.mid(8 + size).toBase64()));
+        return replace(message, candidates[path], 0, std::string(ii::core::encode_base64(frame.substr(8 + size))));
     }
 };
 }

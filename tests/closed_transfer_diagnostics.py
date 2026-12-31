@@ -14,7 +14,6 @@ def main(executable):
     try:
         result = subprocess.run(
             [executable, "failedReceiverDoesNotStopTransfers"],
-            env=dict(os.environ, QT_FORCE_STDERR_LOGGING="1"),
             stderr=writer, restore_signals=True, timeout=30, check=False,
         )
     finally:

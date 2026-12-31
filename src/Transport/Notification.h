@@ -2,7 +2,7 @@
 
 namespace iiWebServer::detail {
 
-// Publish one synchronous Qt notification on the transport owner's thread.
+// Publish one synchronous notification on the transport owner's thread.
 // The receiver can throw after consuming the event, so never retry or log
 // through it. The caller must still recheck lifetime and session identity
 // before accessing its own state or sending a second notification.

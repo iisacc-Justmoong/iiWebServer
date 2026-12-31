@@ -29,7 +29,12 @@ if(BUILD_TESTING)
     endfunction()
 endif()
 option(BUILD_SHARED_LIBS "Build shared libraries (disable for iOS)" ON)
-option(IIWEBSERVER_BUILD_COMPATIBILITY "Build the existing Qt Core LAN/relay API and tools" ON)
+# Browser builds supply the HTTP surface without raw listening sockets.
+set(_webserver_peers_default ON)
+if(EMSCRIPTEN)
+    set(_webserver_peers_default OFF)
+endif()
+option(IIWEBSERVER_BUILD_PEERS "Build native peer, storage and transfer services" ${_webserver_peers_default})
 set(IIWEBSERVER_NEEDS_CRYPTO FALSE)
 if(PROJECT_IS_TOP_LEVEL AND CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
     if(DEFINED ENV{HOME})
@@ -43,7 +48,7 @@ if(PROJECT_IS_TOP_LEVEL AND CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
 endif()
 
 set(_iiwebserver_network_version 0.5)
-if(IIWEBSERVER_BUILD_COMPATIBILITY)
+if(IIWEBSERVER_BUILD_PEERS)
     # Resolve the matching JSON value ABI before iiNetwork discovers iiJson.
     find_package(iiJson 0.1.2 CONFIG REQUIRED HINTS "$ENV{IIJSON_PREFIX}" "$ENV{HOME}/.local/SDK/iiJson")
     set(_iiwebserver_network_version 0.6.1)
@@ -60,7 +65,7 @@ endforeach()
 add_library(iiWebServerHttp src/Http/HttpServer.cpp src/Http/HttpServer.h src/Http/HttpExport.h)
 add_library(iiWebServer::Http ALIAS iiWebServerHttp)
 set_target_properties(iiWebServerHttp PROPERTIES EXPORT_NAME Http CXX_EXTENSIONS OFF
-    AUTOMOC OFF AUTOUIC OFF AUTORCC OFF VERSION ${PROJECT_VERSION} SOVERSION ${PROJECT_VERSION_MAJOR}
+    VERSION ${PROJECT_VERSION} SOVERSION ${PROJECT_VERSION_MAJOR}
     CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES INSTALL_RPATH_USE_LINK_PATH TRUE)
 target_compile_features(iiWebServerHttp PUBLIC cxx_std_23)
 target_compile_definitions(iiWebServerHttp PRIVATE IIWEBSERVER_HTTP_BUILDING_LIBRARY)
@@ -78,7 +83,7 @@ endif()
 if(NOT IOS AND NOT ANDROID AND NOT EMSCRIPTEN)
     add_executable(ii-http-server tools/http.cpp)
     target_link_libraries(ii-http-server PRIVATE iiWebServer::Http)
-    set_target_properties(ii-http-server PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF CXX_EXTENSIONS OFF INSTALL_RPATH_USE_LINK_PATH TRUE)
+    set_target_properties(ii-http-server PROPERTIES CXX_EXTENSIONS OFF INSTALL_RPATH_USE_LINK_PATH TRUE)
     if(APPLE)
         set_property(TARGET ii-http-server PROPERTY INSTALL_RPATH "@loader_path/../${CMAKE_INSTALL_LIBDIR}")
     elseif(UNIX)
@@ -91,7 +96,7 @@ if(BUILD_TESTING)
         "-DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/source_layout.cmake")
     add_executable(iiWebServerHttpTests tests/http.cpp)
     target_link_libraries(iiWebServerHttpTests PRIVATE iiWebServer::Http)
-    set_target_properties(iiWebServerHttpTests PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF CXX_EXTENSIONS OFF)
+    set_target_properties(iiWebServerHttpTests PROPERTIES CXX_EXTENSIONS OFF)
     foreach(_case routing protocol lifetime)
         add_test(NAME iiWebServer.http.${_case} COMMAND iiWebServerHttpTests ${_case})
         set_tests_properties(iiWebServer.http.${_case} PROPERTIES TIMEOUT 20)
@@ -117,28 +122,21 @@ endif()
 install(TARGETS iiWebServerHttp EXPORT iiWebServerHttpTargets
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
 install(FILES src/Http/HttpServer.h src/Http/HttpExport.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/iiWebServer)
+export(EXPORT iiWebServerHttpTargets NAMESPACE iiWebServer::)
 install(EXPORT iiWebServerHttpTargets FILE iiWebServerHttpTargets.cmake NAMESPACE iiWebServer:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/iiWebServer)
 install(FILES docs/HttpServer.md DESTINATION ${CMAKE_INSTALL_DATADIR}/iiWebServer/docs)
 install(FILES README.md LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/iiWebServer)
 install(FILES deploy/nginx/iiwebserver.conf DESTINATION ${CMAKE_INSTALL_DATADIR}/iiWebServer/nginx)
 
-if(IIWEBSERVER_BUILD_COMPATIBILITY)
+if(IIWEBSERVER_BUILD_PEERS)
 # File creation is owned by iiFileProvider.
-find_package(iiFileProvider 0.7 CONFIG REQUIRED HINTS "$ENV{IIFILEPROVIDER_PREFIX}" "$ENV{HOME}/.local/SDK/iiFileProvider")
-find_package(iiFileProviderNative 0.7 CONFIG REQUIRED HINTS "$ENV{IIFILEPROVIDER_PREFIX}" "$ENV{HOME}/.local/SDK/iiFileProvider")
+find_package(iiFileProvider 0.11.1 CONFIG REQUIRED HINTS "$ENV{IIFILEPROVIDER_PREFIX}" "$ENV{HOME}/.local/SDK/iiFileProvider")
+find_package(iiSDKCore 0.20 CONFIG REQUIRED COMPONENTS Runtime HINTS "$ENV{HOME}/.local/SDK/iiSDKCore")
 
-
-
-
-
-
-find_package(Qt6 6.8.3 EXACT REQUIRED COMPONENTS Core)
-set(CMAKE_AUTOMOC ON)
-
-set(_compat_public_headers
+set(_web_public_headers
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Transport/NetworkTypes.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Transport/NetworkTransport.h"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/Compatibility/iiWebServer.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/iiWebServer.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Peers/WebServer.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Peers/PairingLink.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Peers/LanPeer.h"
@@ -148,16 +146,16 @@ set(_compat_public_headers
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Hosting/HostPolicyC.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Hosting/VolumeProbe.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Hosting/VolumeProbeC.h"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/Compatibility/iiWebServerExport.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/iiWebServerExport.h"
 )
-foreach(_header IN LISTS _compat_public_headers)
+foreach(_header IN LISTS _web_public_headers)
     get_filename_component(_name "${_header}" NAME)
     file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/include/${_name}"
         CONTENT "#pragma once\n#include \"${_header}\"\n")
 endforeach()
-add_library(iiWebServer src/Compatibility/iiWebServer.h src/Compatibility/iiWebServer.cpp src/Peers/WebServer.h src/Compatibility/iiWebServerExport.h
+add_library(iiWebServer src/iiWebServer.h src/iiWebServer.cpp src/Peers/WebServer.h src/iiWebServerExport.h
     src/Transport/NetworkTransport.h src/Transport/NetworkTransport.cpp src/Transport/NetworkTypes.h src/Transport/Notification.h
-    src/Transport/RuntimePump.h src/Transport/RuntimePump.cpp
+    src/Transport/ConnectionStore.h
     src/Protocol/Protocol.h src/Protocol/BinaryFrame.h src/Peers/SessionAuthenticator.cpp src/Peers/SessionResponse.cpp src/Peers/SessionResponse.h src/Peers/RelayServer.cpp src/Peers/Peer.cpp src/FileSharing/FileShare.cpp src/Peers/PairingLink.cpp src/Peers/PairingLink.h src/Peers/LanPeer.cpp src/Peers/LanPeer.h
     src/Transfer/Transfer.h src/Transfer/Transfer.cpp src/Storage/StorageBridge.h src/Storage/StorageBridge.cpp
     src/Hosting/HostPolicy.h src/Hosting/HostPolicy.cpp src/Hosting/HostPolicyC.h src/Hosting/HostPolicyC.cpp
@@ -185,11 +183,11 @@ endif()
 if(NOT IOS AND NOT ANDROID)
     install(FILES tools/ftp_server.py tools/provider_fs.py tools/ftp-requirements.txt
         DESTINATION ${CMAKE_INSTALL_DATADIR}/iiWebServer)
-    install(DIRECTORY "${iiFileProviderNative_PYTHON_DIRECTORY}/ii_file_provider"
+    install(DIRECTORY "${iiFileProvider_PYTHON_DIRECTORY}/ii_file_provider"
         DESTINATION ${CMAKE_INSTALL_DATADIR}/iiWebServer
         FILES_MATCHING PATTERN "*.py" PATTERN "__pycache__" EXCLUDE)
-    get_target_property(_provider_kind iiFileProvider::Native TYPE)
-    get_target_property(_provider_imported iiFileProvider::Native IMPORTED)
+    get_target_property(_provider_kind iiFileProvider::iiFileProvider TYPE)
+    get_target_property(_provider_imported iiFileProvider::iiFileProvider IMPORTED)
     if(_provider_kind STREQUAL "SHARED_LIBRARY")
         if(WIN32)
             # ctypes resolves transitive dependencies beside the loaded DLL;
@@ -208,31 +206,30 @@ if(NOT IOS AND NOT ANDROID)
             endif()
         endif()
         if(_provider_imported)
-            install(IMPORTED_RUNTIME_ARTIFACTS iiFileProvider::Native
+            install(IMPORTED_RUNTIME_ARTIFACTS iiFileProvider::iiFileProvider
                 RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
                 LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
         endif()
     endif()
-    install(DIRECTORY "${iiFileProviderNative_LICENSE_DIRECTORY}/"
-        DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/iiFileProviderNative)
-    set(IIWEBSERVER_NEEDS_CRYPTO TRUE)
-    find_package(OpenSSL 3 REQUIRED COMPONENTS Crypto)
+    install(DIRECTORY "${iiFileProvider_LICENSE_DIRECTORY}/"
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/iiFileProvider)
     target_sources(iiWebServer PRIVATE src/Peers/LanIdentity.cpp src/Peers/LanIdentity.h)
-    target_link_libraries(iiWebServer PRIVATE OpenSSL::Crypto)
     target_compile_definitions(iiWebServer PRIVATE IIWEBSERVER_LAN_HOST=1)
 endif()
+set(IIWEBSERVER_NEEDS_CRYPTO TRUE)
+find_package(OpenSSL 3 REQUIRED COMPONENTS Crypto)
+target_link_libraries(iiWebServer PRIVATE OpenSSL::Crypto)
 add_library(iiWebServer::iiWebServer ALIAS iiWebServer)
 target_compile_features(iiWebServer PUBLIC cxx_std_23)
 target_compile_definitions(iiWebServer PRIVATE IIWEBSERVER_BUILDING_LIBRARY)
 if(NOT BUILD_SHARED_LIBS)
     target_compile_definitions(iiWebServer PUBLIC IIWEBSERVER_STATIC)
 endif()
-target_link_libraries(iiWebServer PUBLIC Qt6::Core iiNetwork::iiNetwork iiWebServer::Http iiFileProvider::iiFileProvider iiFileProvider::Native)
-target_link_libraries(iiWebServer PRIVATE iiJson::iiJson)
+target_link_libraries(iiWebServer PUBLIC iiSDKCore::Runtime iiJson::iiJson iiNetwork::iiNetwork iiWebServer::Http iiFileProvider::iiFileProvider)
 target_include_directories(iiWebServer PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
-    PRIVATE src/Compatibility src/Transport src/Protocol src/Peers src/FileSharing src/Transfer src/Storage src/Hosting
+    PRIVATE src src/Transport src/Protocol src/Peers src/FileSharing src/Transfer src/Storage src/Hosting
 )
 set_target_properties(iiWebServer PROPERTIES
     CXX_EXTENSIONS OFF
@@ -268,8 +265,8 @@ if(BUILD_TESTING)
             "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/src/Python" "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/host_policy_python.py" "$<TARGET_FILE:iiWebServer>")
     endif()
-    add_executable(iiWebServerRuntimePumpTests tests/runtime_pump.cpp src/Transport/RuntimePump.cpp)
-    target_link_libraries(iiWebServerRuntimePumpTests PRIVATE iiWebServer::iiWebServer Qt6::Core)
+    add_executable(iiWebServerRuntimePumpTests tests/runtime_pump.cpp)
+    target_link_libraries(iiWebServerRuntimePumpTests PRIVATE iiWebServer::iiWebServer)
     add_test(NAME iiWebServer.runtime_pump COMMAND iiWebServerRuntimePumpTests)
     set_tests_properties(iiWebServer.runtime_pump PROPERTIES TIMEOUT 20)
     add_test(NAME iiWebServer.resource_runner COMMAND "${CMAKE_COMMAND}" -E env
@@ -289,10 +286,10 @@ if(BUILD_TESTING)
     if(_provider_kind STREQUAL "SHARED_LIBRARY")
         web_resource_test(iiWebServer.resource_fixture -- "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_resource_fixture.py" "${CMAKE_COMMAND}"
-            "${IIWEBSERVER_TEST_PROVIDER_PYTHON_DIR}" "$<TARGET_FILE:iiFileProvider::Native>" "@WORK@")
+            "${IIWEBSERVER_TEST_PROVIDER_PYTHON_DIR}" "$<TARGET_FILE:iiFileProvider::iiFileProvider>" "@WORK@")
     endif()
     add_executable(iiWebServerLanTests tests/lan.cpp)
-    target_link_libraries(iiWebServerLanTests PRIVATE iiWebServer::iiWebServer)
+    target_link_libraries(iiWebServerLanTests PRIVATE iiWebServer::iiWebServer OpenSSL::Crypto)
     web_resource_test(iiWebServer.lan -- "$<TARGET_FILE:iiWebServerLanTests>")
     web_resource_test(iiWebServer.lan_offline -- "$<TARGET_FILE:iiWebServerLanTests>" --offline)
     foreach(_case hostStartPreservesReentrantNewerHost offerDuringHostNotificationKeepsStartSuccessful
@@ -302,7 +299,6 @@ if(BUILD_TESTING)
     endforeach()
     set_tests_properties(iiWebServer.lan PROPERTIES TIMEOUT 45)
     add_executable(iiWebServerSessionResponseTests tests/session_response.cpp src/Peers/SessionResponse.cpp src/Peers/SessionResponse.h)
-    set_target_properties(iiWebServerSessionResponseTests PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
     target_link_libraries(iiWebServerSessionResponseTests PRIVATE iiJson::iiJson iiNetwork::iiNetwork)
     add_test(NAME iiWebServer.session_response COMMAND iiWebServerSessionResponseTests)
     add_executable(iiWebServerTests tests/hosting.cpp tests/NetworkFixture.h)
@@ -325,8 +321,7 @@ if(BUILD_TESTING)
     web_resource_test(iiWebServer.relay_deadline_validation -- "$<TARGET_FILE:iiWebServerTests>" relayValidatesRequestedDeadline)
     set_tests_properties(iiWebServer.relay_deadline_validation PROPERTIES TIMEOUT 45)
     add_executable(iiWebServerSignalRecorderTests tests/signal_recorder_tests.cpp)
-    set_target_properties(iiWebServerSignalRecorderTests PROPERTIES AUTOMOC ON)
-    target_link_libraries(iiWebServerSignalRecorderTests PRIVATE Qt6::Core)
+    target_link_libraries(iiWebServerSignalRecorderTests PRIVATE iiSDKCore::Runtime)
     add_test(NAME iiWebServer.signal_recorder COMMAND iiWebServerSignalRecorderTests)
     add_executable(iiWebServerPairingTests tests/pairing.cpp)
     target_link_libraries(iiWebServerPairingTests PRIVATE iiWebServer::iiWebServer)
@@ -393,6 +388,7 @@ if(NOT IOS AND NOT ANDROID)
     endforeach()
     add_executable(ii-server-relay tools/relay.cpp)
     target_link_libraries(ii-server-relay PRIVATE iiWebServer::iiWebServer)
+    target_compile_definitions(ii-server-relay PRIVATE IIWEBSERVER_VERSION="${PROJECT_VERSION}")
     add_executable(ii-web-server tools/host.cpp)
     target_link_libraries(ii-web-server PRIVATE iiWebServer::iiWebServer)
     set_target_properties(ii-web-server PROPERTIES INSTALL_RPATH_USE_LINK_PATH TRUE)
@@ -437,7 +433,7 @@ if(NOT IOS AND NOT ANDROID)
         endif()
         set(_web_ftp_args --ftp)
         if(_provider_kind STREQUAL "SHARED_LIBRARY")
-            list(APPEND _web_ftp_args --provider-lib "$<TARGET_FILE:iiFileProvider::Native>")
+            list(APPEND _web_ftp_args --provider-lib "$<TARGET_FILE:iiFileProvider::iiFileProvider>")
         endif()
         if(IIWEBSERVER_SQLITE_RUNTIME)
             list(APPEND _web_ftp_args --sqlite-lib "${IIWEBSERVER_SQLITE_RUNTIME}")
@@ -485,7 +481,7 @@ install(TARGETS iiWebServer EXPORT iiWebServerTargets
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
 )
-install(FILES ${_compat_public_headers} DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(FILES ${_web_public_headers} DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(DIRECTORY src/Python/ii_web_server DESTINATION ${CMAKE_INSTALL_DATADIR}/iiWebServer/python
     FILES_MATCHING PATTERN "*.py" PATTERN "__pycache__" EXCLUDE)
 install(FILES docs/Network.md docs/FileTransfer.md docs/HostingPolicy.md docs/HostingPolicy.agent.json DESTINATION ${CMAKE_INSTALL_DATADIR}/iiWebServer/docs)
@@ -495,6 +491,7 @@ install(FILES ThirdParty/Curl-LICENSE.txt ThirdParty/Rclone-LICENSE.txt
 if(IIWEBSERVER_NEEDS_CRYPTO)
     install(FILES ThirdParty/OpenSSL-LICENSE.txt DESTINATION ${CMAKE_INSTALL_DATADIR}/iiWebServer/licenses)
 endif()
+export(EXPORT iiWebServerTargets NAMESPACE iiWebServer::)
 install(EXPORT iiWebServerTargets
     FILE iiWebServerTargets.cmake
     NAMESPACE iiWebServer::
@@ -519,7 +516,7 @@ install(FILES
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/iiWebServer
 )
 
-if(APPLE AND BUILD_TESTING AND IIWEBSERVER_BUILD_COMPATIBILITY)
+if(APPLE AND BUILD_TESTING AND IIWEBSERVER_BUILD_PEERS)
     get_property(_web_tests DIRECTORY PROPERTY TESTS)
     set_property(TEST ${_web_tests} APPEND PROPERTY ENVIRONMENT_MODIFICATION
         "DYLD_LIBRARY_PATH=unset:" "DYLD_FALLBACK_LIBRARY_PATH=unset:")

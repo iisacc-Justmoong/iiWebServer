@@ -1,8 +1,9 @@
 #pragma once
+#include <string>
+#include <cstdint>
+
 
 #include "iiWebServerExport.h"
-#include <QString>
-#include <QtGlobal>
 #include <optional>
 
 namespace iiWebServer {
@@ -10,14 +11,14 @@ namespace iiWebServer {
 /// File-system root identity for detecting replacement within the current
 /// mount lifetime. It is not a persistent hardware or S.M.A.R.T. identifier.
 struct IIWEBSERVER_EXPORT VolumeRootIdentity {
-    quint64 device = 0;
-    quint64 file = 0;
+    std::uint64_t device = 0;
+    std::uint64_t file = 0;
 };
 
 /// Explicit read-only access to one root. Supplying an expected identity makes
 /// a replaced root fail closed. The caller owns the path and identity values.
 struct IIWEBSERVER_EXPORT VolumeProbeRequest {
-    QString root;
+    std::string root;
     std::optional<VolumeRootIdentity> expected;
 };
 
@@ -26,9 +27,9 @@ struct IIWEBSERVER_EXPORT VolumeProbeRequest {
 struct IIWEBSERVER_EXPORT VolumeProbeResult {
     bool connected = false;
     VolumeRootIdentity identity;
-    quint64 totalBytes = 0;
-    quint64 availableBytes = 0;
-    QString error;
+    std::uint64_t totalBytes = 0;
+    std::uint64_t availableBytes = 0;
+    std::string error;
 };
 
 /// Reads identity and capacity for the explicitly supplied root only. It does

@@ -1,15 +1,18 @@
+#include <iiJson/Document.h>
+#include <iiSDKCore/Core/Text/Encoding.h>
+#include <iiFileProviderNative.h>
+#include <FileOperations.h>
+#include <string>
+#include <vector>
+#include <chrono>
+#include <iiSDKCore/Core/Text/Uri.h>
+#include <iiSDKCore/Runtime/Callbacks.h>
 #include <WebServer.h>
-#include <QCommandLineParser>
-#include <QCoreApplication>
-#include <QFile>
-#include <QJsonDocument>
-#include <QTextStream>
-#include <QTimer>
 
-int main(int argc, char **argv) {
-    QCoreApplication app(argc, argv); app.setApplicationName("ii-web-server");
-    QCommandLineParser parser; parser.addHelpOption();
-    parser.addOptions({{"relay", "Trusted WSS relay URL.", "url"}, {"id", "Stable peer identifier.", "id"},
+#include "JsonConfig.h"
+int main(int argc, char **argv) try {
+    const std::vector<ii::core::Option> specification{
+        {"help","Show command options.",{},{},"h"},{"relay", "Trusted WSS relay URL.", "url"}, {"id", "Stable peer identifier.", "id"},
         {"relay-ca", "PEM CA file for the relay's TLS certificate.", "path"},
         {"device-bound", "Require the relay to verify the account's device identity."},
         {"credential-file", "Private file containing the account Cookie header.", "path"},
@@ -17,62 +20,69 @@ int main(int argc, char **argv) {
         {"certificate", "Local TLS certificate.", "path"}, {"key", "Local TLS private key.", "path"},
         {"no-local", "Use only the remote relay transport."},
         {"peer", "Request from this peer and exit.", "id"}, {"path", "Relative path to request.", "path", ""},
-        {"read", "Read a chunk instead of listing a directory."}});
-    parser.process(app);
-    QFile credential(parser.value("credential-file"));
-    if (!credential.open(QIODevice::ReadOnly) || credential.size() > 16384) parser.showHelp(2);
+        {"read", "Read a chunk instead of listing a directory."}};
+    auto parser=ii::core::parse_arguments(std::vector<std::string>(argv+1,argv+argc),specification);
+    if(parser.present("help")){
+        std::cout<<"ii-web-server\n"<<ii::core::option_help(specification);return 0;
+    }
+    ii::runtime::EventLoop events(8192);
+    ii::runtime::CallbackScope scope(events);
+    int exitCode=0;
+    const auto finish=[&](int code){exitCode=code;events.request_stop();};
     iiWebServer::PeerOptions options;
-    options.credential = credential.readAll().trimmed(); options.relayUrl = QUrl(parser.value("relay"));
-    if (parser.isSet("relay-ca")) {
-        if (options.relayUrl.scheme() != "wss" || parser.value("relay-ca").isEmpty()) {
-            QTextStream(stderr) << "A relay CA requires a WSS URL and a nonempty path." << Qt::endl; return 2;
+    options.credential = ii::core::trim_ascii(iiFileProvider::native::File::read(iiFileProvider::fsio::path(parser.get("credential-file")),16384)); options.relayUrl = parser.get("relay");
+    if (parser.present("relay-ca")) {
+        if (ii::core::parse_uri(options.relayUrl).value_or(ii::core::Uri{}).scheme != "wss" || parser.get("relay-ca").empty()) {
+            std::cerr << "A relay CA requires a WSS URL and a nonempty path." << std::endl; return 2;
         }
-        options.relayTls.policy.ca_file = parser.value("relay-ca").toStdString();
+        options.relayTls.policy.ca_file = parser.get("relay-ca");
     }
-    options.peerId = parser.value("id"); options.name = options.peerId;
-    options.localEnabled = !parser.isSet("no-local"); const auto bind = iiWebServer::Address::parse(parser.value("address").toStdString());
-    if (!bind) parser.showHelp(2); options.listenAddress = *bind;
-    options.hostFiles = parser.isSet("root");
-    if (parser.isSet("certificate") || parser.isSet("key")) {
-        options.localTls.policy.identity.certificate_chain_file = parser.value("certificate").toStdString();
-        options.localTls.policy.identity.private_key_file = parser.value("key").toStdString();
+    options.peerId = parser.get("id"); options.name = options.peerId;
+    options.localEnabled = !parser.present("no-local"); const auto bind = iiWebServer::Address::parse(parser.get("address"));
+    if (!bind) return cli::failure("invalid_arguments"); options.listenAddress = *bind;
+    options.hostFiles = parser.present("root");
+    if (parser.present("certificate") || parser.present("key")) {
+        options.localTls.policy.identity.certificate_chain_file = parser.get("certificate");
+        options.localTls.policy.identity.private_key_file = parser.get("key");
     }
-    iiWebServer::FileShare share(parser.value("root")); iiWebServer::Peer peer;
-    if (parser.isSet("device-bound") && !peer.requireDeviceBinding(true)) {
-        QTextStream(stderr) << "Cannot require relay device binding." << Qt::endl; return 1;
+    iiWebServer::FileShare share(parser.get("root")); iiWebServer::Peer peer(events);
+    if (parser.present("device-bound") && !peer.requireDeviceBinding(true)) {
+        std::cerr << "Cannot require relay device binding." << std::endl; return 1;
     }
     bool announced = false, requested = false;
-    QTimer discoveryTimer;
-    discoveryTimer.setSingleShot(true);
+    ii::runtime::Alarm discoveryTimer(events);
     const auto request = [&] {
-        if (!peer.isReady() || requested || !parser.isSet("peer")) return;
-        bool found = false; for (const auto &entry : peer.peers()) if (entry.toObject().value("peerId") == parser.value("peer")) found = true;
+        if (!peer.isReady() || requested || !parser.present("peer")) return;
+        bool found = false; for (const auto &entry : peer.peers()) if (entry.object().field("peerId") == parser.get("peer")) found = true;
         if (!found) return;
         // The discovery deadline no longer applies once a request is in
         // flight; Peer owns the separate end-to-end request deadline.
         requested = true; discoveryTimer.stop();
-        peer.request(parser.value("peer"), {{"op", parser.isSet("read") ? "read" : "list"}, {"path", parser.value("path")}});
+        peer.request(parser.get("peer"), {{"op", parser.present("read") ? "read" : "list"}, {"path", parser.get("path")}});
     };
-    QObject::connect(&peer, &iiWebServer::Peer::peersChanged, &app, request);
-    QObject::connect(&peer, &iiWebServer::Peer::stateChanged, &app, [&] {
-        if (peer.isReady() && !announced && !parser.isSet("peer")) {
+    peer.peersChanged.subscribe(scope, request);
+    peer.stateChanged.subscribe(scope, [&] {
+        if (peer.isReady() && !announced && !parser.present("peer")) {
             announced = true;
-            QTextStream(stdout) << QJsonDocument(QJsonObject{{"ready", true}, {"localPort", peer.localPort()}}).toJson(QJsonDocument::Compact) << Qt::endl;
+            std::cout << ii::json::serialize(ii::json::Object{{"ready", true}, {"localPort", peer.localPort()}}) << std::endl;
         }
         request();
     });
-    QObject::connect(&peer, &iiWebServer::Peer::completed, &app, [&](const QString &, const QJsonObject &result, const QString &transport) {
-        QTextStream(stdout) << QJsonDocument(QJsonObject{{"result", result}, {"transport", transport}}).toJson(QJsonDocument::Compact) << Qt::endl;
-        app.exit(result.value("ok").toBool() ? 0 : 1);
+    peer.completed.subscribe(scope, [&](const std::string &, const ii::json::Object &result, const std::string &transport) {
+        std::cout << ii::json::serialize(ii::json::Object{{"result", result}, {"transport", transport}}) << std::endl;
+        finish(result.field("ok").flag() ? 0 : 1);
     });
-    if (parser.isSet("peer")) {
-        QObject::connect(&discoveryTimer, &QTimer::timeout, &app, [&] {
-            QTextStream(stdout) << "{\"error\":\"host_unavailable_or_timeout\"}" << Qt::endl; app.exit(1);
-        });
-        discoveryTimer.start(8000);
+    if (parser.present("peer")) {
+        discoveryTimer.elapsed = [&] {
+            std::cout << "{\"error\":\"host_unavailable_or_timeout\"}" << std::endl; finish(1);
+        };
+        discoveryTimer.once(std::chrono::seconds(8));
     }
     if (!peer.start(options, [&share](const auto &, const auto &payload) { return share.handle(payload); })) {
-        QTextStream(stderr) << peer.errorString() << Qt::endl; return 1;
+        std::cerr << peer.errorString() << std::endl; return 1;
     }
-    return app.exec();
+    events.run(); return exitCode;
+ } catch (const std::exception& failure) {
+    // The parser may throw before input is validated. Do not echo credentials.
+    return cli::failure("invalid_arguments_or_resource");
 }

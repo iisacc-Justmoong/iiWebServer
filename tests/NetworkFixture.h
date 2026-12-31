@@ -1,46 +1,43 @@
 #pragma once
 #include <NetworkTransport.h>
-#include <QPointer>
-#include <QTimer>
 #include <deque>
+#include <memory>
 
-// Raw TCP only for HTTP fault injection. Production framing remains iiNetwork's.
-class TestTcpSocket final : public QObject {
-    Q_OBJECT
+/// Raw TCP for loopback HTTP fault injection. The fixture owns its accepted
+/// streams until the end of the case. Application sockets use iiNetwork.
+class TestTcpSocket final {
 public:
-    TestTcpSocket(std::unique_ptr<ii::network::Tcp> value, QObject *parent)
-        : QObject(parent), stream(std::move(value)) {
-        stream->readable = [this] { emit readyRead(); };
-        stream->disconnected = [this] { emit disconnected(); };
+    ii::runtime::CallbackScope callbacks;
+    ii::runtime::Event<> readyRead;
+    explicit TestTcpSocket(std::unique_ptr<ii::network::Tcp> value,ii::runtime::EventLoop& loop)
+        : callbacks(loop), stream(std::move(value)) {
+        stream->readable=[this]{readyRead.publish();};
     }
-    ~TestTcpSocket() override { stream->readable = {}; stream->disconnected = {}; stream->close(); }
-    QByteArray readAll() { const auto bytes = stream->read(); return QByteArray(bytes.data(), bytes.size()); }
-    void write(const QByteArray &bytes) { stream->write(std::string_view(bytes.constData(), bytes.size())); }
-    void disconnectFromHost() { stream->close(true); }
-signals:
-    void readyRead();
-    void disconnected();
+    ~TestTcpSocket(){stream->readable={};stream->close();}
+    std::string readAll(){return stream->read();}
+    void write(const std::string& bytes){(void)stream->write(bytes);}
+    void disconnectFromHost(){stream->close(true);}
 private:
     std::unique_ptr<ii::network::Tcp> stream;
 };
-class TestTcpServer final : public QObject {
-    Q_OBJECT
+class TestTcpServer final {
 public:
-    TestTcpServer() : listener(loop) {
-        timer.setInterval(2); QObject::connect(&timer, &QTimer::timeout, this, [this] { loop.poll(); }); timer.start();
-        listener.accepted = [this](auto stream) { pending.push_back(new TestTcpSocket(std::move(stream), this)); emit newConnection(); };
+    ii::runtime::CallbackScope callbacks;
+    ii::runtime::Event<> newConnection;
+    explicit TestTcpServer(ii::runtime::EventLoop& loop):callbacks(loop),listener(loop) {
+        listener.accepted=[this](auto stream) {
+            clients.push_back(std::make_unique<TestTcpSocket>(std::move(stream),callbacks.events));
+            pending.push_back(clients.back().get());
+            newConnection.publish();
+        };
     }
-    ~TestTcpServer() override {
-        for (auto *child : findChildren<TestTcpSocket *>(Qt::FindDirectChildrenOnly)) delete child;
+    bool listen(const iiWebServer::Address& address){return bool(listener.listen({address,0}));}
+    std::uint16_t serverPort() const{return listener.port();}
+    TestTcpSocket* nextPendingConnection(){
+        auto* value=pending.front(); pending.pop_front();return value;
     }
-    bool listen(const iiWebServer::Address &address) { return bool(listener.listen(ii::network::IpEndpoint{address, 0})); }
-    quint16 serverPort() const { return listener.port(); }
-    TestTcpSocket *nextPendingConnection() { const auto value = pending.front(); pending.pop_front(); return value; }
-signals:
-    void newConnection();
 private:
-    ii::runtime::EventLoop loop;
+    std::deque<std::unique_ptr<TestTcpSocket>> clients;
+    std::deque<TestTcpSocket*> pending;
     ii::network::Listener listener;
-    QTimer timer;
-    std::deque<TestTcpSocket *> pending;
 };

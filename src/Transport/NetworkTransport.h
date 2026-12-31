@@ -1,51 +1,55 @@
 #pragma once
+#include <string>
+#include <cstdint>
+
+#include <iiSDKCore/Runtime/Callbacks.h>
+
 #include "NetworkTypes.h"
-#include <QtCore/QObject>
-#include <QtCore/QUrl>
 #include <memory>
 
 namespace iiWebServer {
-// GUI-facing signal adapter. All wire, socket and TLS work belongs to iiNetwork.
-class IIWEBSERVER_EXPORT WebSocket final : public QObject {
-    Q_OBJECT
+// Owner-thread connection events. All wire, socket and TLS work belongs to iiNetwork.
+class IIWEBSERVER_EXPORT WebSocket final {
 public:
-    explicit WebSocket(QObject *parent = nullptr);
-    ~WebSocket() override;
-    void open(const QUrl &);
+    ii::runtime::CallbackScope callbacks;
+    explicit WebSocket(ii::runtime::EventLoop& events);
+    ~WebSocket();
+    void open(const std::string &);
     void abort();
-    void close(quint16 code = 1000, const QString &reason = {});
-    qint64 sendTextMessage(const QString &);
-    qint64 sendBinaryMessage(const QByteArray &);
+    void close(std::uint16_t code = 1000, const std::string &reason = {});
+    std::int64_t sendTextMessage(const std::string &);
+    std::int64_t sendBinaryMessage(const std::string &);
     void ping();
     ii::network::SocketState state() const;
-    qint64 bytesToWrite() const;
-    QString errorString() const;
-    QString peerAddress() const;
-    QString peerCertificateFingerprint() const;
+    std::int64_t bytesToWrite() const;
+    std::string errorString() const;
+    std::string peerAddress() const;
+    std::string peerCertificateFingerprint() const;
     void setTlsConfiguration(TlsConfiguration);
-signals:
-    void connected();
-    void disconnected();
-    void errorOccurred();
-    void textMessageReceived(QString);
-    void binaryMessageReceived(QByteArray);
+    // Negotiated only after the authenticated peer advertises binary framing.
+    bool binaryFrames = false;
+    void detachReceiver(const ii::runtime::CallbackScope& receiver);
+    ii::runtime::Event<> connected;
+    ii::runtime::Event<> disconnected;
+    ii::runtime::Event<> errorOccurred;
+    ii::runtime::Event<std::string> textMessageReceived;
+    ii::runtime::Event<std::string> binaryMessageReceived;
 private:
     friend class WebSocketServer;
     struct Private;
     std::shared_ptr<Private> d;
 };
-class IIWEBSERVER_EXPORT WebSocketServer final : public QObject {
-    Q_OBJECT
+class IIWEBSERVER_EXPORT WebSocketServer final {
 public:
-    explicit WebSocketServer(QObject *parent = nullptr);
-    ~WebSocketServer() override;
-    bool listen(const Address &, quint16, const TlsConfiguration &);
-    quint16 serverPort() const;
+    ii::runtime::CallbackScope callbacks;
+    explicit WebSocketServer(ii::runtime::EventLoop& events);
+    ~WebSocketServer();
+    bool listen(const Address &, std::uint16_t, const TlsConfiguration &);
+    std::uint16_t serverPort() const;
     bool hasPendingConnections() const;
-    WebSocket *nextPendingConnection();
-    QString errorString() const;
-signals:
-    void newConnection();
+    std::unique_ptr<WebSocket> nextPendingConnection();
+    std::string errorString() const;
+    ii::runtime::Event<> newConnection;
 private:
     struct Private;
     std::unique_ptr<Private> d;

@@ -5,7 +5,7 @@ if(EXISTS "${SOURCE_ROOT}/src/iiWebServer")
     message(FATAL_ERROR "The source tree must not repeat the project name")
 endif()
 foreach(_file Http/HttpServer.h Http/HttpServer.cpp Http/HttpExport.h
-        Compatibility/iiWebServer.h Compatibility/iiWebServer.cpp
+        iiWebServer.h iiWebServer.cpp
         Transport/NetworkTransport.h Transport/NetworkTransport.cpp
         Protocol/Protocol.h Protocol/BinaryFrame.h Peers/LanPeer.h Peers/LanPeer.cpp
         FileSharing/FileShare.cpp Transfer/Transfer.h Transfer/Transfer.cpp

@@ -1,15 +1,16 @@
 #pragma once
+#include <iiJson/Document.h>
+
 
 #include "iiWebServerExport.h"
-#include <QJsonObject>
 
 namespace iiWebServer {
 
 /// New policy snapshot and the result of one command. Both values belong to
 /// the caller; no references to the input survive the call.
 struct IIWEBSERVER_EXPORT HostPolicyResult {
-    QJsonObject state;
-    QJsonObject response;
+    ii::json::Object state;
+    ii::json::Object response;
 };
 
 /// The caller selects the trust boundary independently of the JSON payload.
@@ -26,8 +27,8 @@ public:
     /// Evaluate a single local management, authorization or observation
     /// command. An empty state creates an empty snapshot. Invalid input fails
     /// closed and returns the original state, without an external side effect.
-    [[nodiscard]] HostPolicyResult execute(const QJsonObject &state,
-                                           const QJsonObject &command,
+    [[nodiscard]] HostPolicyResult execute(const ii::json::Object &state,
+                                           const ii::json::Object &command,
                                            HostPolicyAuthority authority) const;
 };
 
